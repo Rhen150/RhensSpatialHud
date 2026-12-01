@@ -1,4 +1,6 @@
-# SpatialHud
+# Rhen's Spatial Hud
+
+By Rhen (GitHub [Rhen150](https://github.com/Rhen150)). The mod's id in KSA and StarMap is `SpatialHud`.
 
 A flight display for Kitten Space Agency drawn in space round the craft, in place of the stock gauge
 panels. A prototype, written against KSA 2026.11.16.5901 and loaded by StarMap.
