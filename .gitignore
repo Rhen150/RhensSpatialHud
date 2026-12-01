@@ -1,0 +1,6 @@
+bin/
+obj/
+tools/.last_test_started
+film/
+__pycache__/
+*.pyc

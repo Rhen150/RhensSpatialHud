@@ -1,0 +1,262 @@
+using System.Globalization;
+using System.Numerics;
+using System.Reflection;
+using Brutal.Numerics;
+using KSA;
+
+namespace SpatialHud;
+
+/// <summary>
+/// The glance strip, at the top centre of the screen (key "top", moved and scaled like the other groups). The
+/// owner asked for it 2026-11-28: "one more 'at a glance' UI that goes in the top center in the same style as
+/// the rest of our UI. it should have an atmosphere indicator (not just a dial but something to visually
+/// indicate atmospheric pressure) altitude, velocity, gear and light status and altitude as height."
+///
+/// <para>Second layout, the same day: another session's mockup (https://claude.ai/artifact/XKZnW2WV63JPvYCRJQLgmX),
+/// which the owner approved ("go ahead and build the other agents top strip redesign"). The numbers below are
+/// that mockup's, in the strip's own units: 672 wide, 68 tall, drawn about its top centre.</para>
+///
+/// <para>Left to right:</para>
+/// <list type="bullet">
+/// <item><b>Gear</b> (x 36): the landing gear of the ProcAeroParts mod, which owns the only gear in the game,
+/// green and down or grey and up. A click raises or lowers it. With no gear aboard, nothing is drawn. It is
+/// found by name at run time, so neither mod needs the other.</item>
+/// <item><b>Speed</b>, right-aligned at x 172: against the ground while inside the atmosphere or low, against
+/// the body's centre above it, with a small tilted ring before it while it is the orbital speed.</item>
+/// <item><b>The height tape</b>, x 200 to 440 along y 31: the ground at its left end, then ten times higher
+/// every 40 units, 1 m to 1000 km (x = 200 + 40 log10 h). A caret marks the craft at its height above the
+/// ground under it. The air lies on the tape: specks as thick as the air is at each height (the body's own
+/// pressure at that height, square root, as the first layout's air window had it) over a ground that fades
+/// from sky to black, and a cyan line from the ground to the top of the atmosphere, with a tick there. A
+/// body without air has a bare tape. An orange stretch from the caret shows where the craft will be in ten
+/// seconds at its present climb or sink; when that reaches the ground it turns red, and the rate line
+/// counts the seconds to the ground. The pressure at the craft is written under the tape's ground end.</item>
+/// <item><b>One height number</b> at x 470: the altitude above the mean surface, or below 5 km of height above
+/// the ground that height instead, in green, with a small ground mark before it. Under it the climb or
+/// sink rate.</item>
+/// <item><b>Lights</b> (x 604): a bulb, yellow while the craft's lights are on. A click switches them.</item>
+/// </list>
+/// <para>Names and the tape's scale show only under the pointer, as everywhere else on the HUD. The 5 km
+/// switch, the ten seconds and the 1000 km top are the mockup's own picks, shown to the owner and not
+/// remarked on.</para>
+/// </summary>
+internal sealed partial class Hud
+{
+    private Vector2 _aTop;
+    private const float GlanceWidth = 672f, GlanceHeight = 68f;
+    private static readonly Rgb Bulb = new(0xff, 0xe0, 0x6a), Leaf = new(0x4d, 0xf0, 0x7a);
+
+    /// <summary>The bottom of the strip on screen, so the game's crew clock and alerts start below it.</summary>
+    public float GlanceBottom { get; private set; }
+
+    private void Glance()
+    {
+        _ts = _ts0 * Settings.PanelScale("top");
+        try { GlanceBody(); }
+        finally { _ts = _ts0; }
+    }
+
+    private void GlanceBody()
+    {
+        float s = _ts;
+        Vector2 o = _aTop - new Vector2(GlanceWidth * 0.5f * s, 0f);           // the strip's top left
+        Vector2 end = o + new Vector2(GlanceWidth, GlanceHeight) * s;
+        GlanceBottom = end.Y;
+        // the black behind the strip (Settings.TopBacking, its fade grip beside the strip's move button)
+        _p.RectFilled(o - new Vector2(10f, 6f) * s, end + new Vector2(10f, 6f) * s, Black, Settings.TopBacking, 6f * s);
+        Vector2 P(float x, float y) => o + new Vector2(x, y) * s;
+        bool names = Settings.NamesShown || ForceNames
+            || (_mouse.X >= o.X - 8f && _mouse.X <= end.X + 8f && _mouse.Y >= o.Y - 6f && _mouse.Y <= end.Y + 6f);
+
+        var body = _v.Parent;
+        ref readonly StateVectors sv = ref _v.Orbit.StateVectors;
+        double dist = sv.PositionCci.Length();
+        double radius = body?.MeanRadius ?? 0.0;
+        double altitude = radius > 1.0 ? dist - radius : 0.0;
+        PhysicalAtmosphere? air = body?.GetPhysicalAtmosphere();
+        double top = air?.Height ?? 0.0;
+        double radar = _v.GetRadarAltitude();
+        if (!double.IsFinite(radar) || radar > 1e9) radar = altitude;
+        double groundAlt = altitude - radar;                                    // the ground under the craft, above the mean surface
+        double vertical = dist > 1.0 ? double3.Dot(sv.VelocityCci, sv.PositionCci / dist) : 0.0;
+        ref readonly PhysicsEnvironment env = ref _v.PhysicsEnvironment;
+
+        // the tape's own scale: x for a height above the ground
+        const float X0 = 200f, X1 = 440f, Ty = 31f;
+        static float Tx(double h) => X0 + 40f * (float)Math.Clamp(Math.Log10(Math.Max(1.0, h)), 0.0, 6.0);
+
+        // --- the air on the tape: a fading ground, specks, and the cyan line to the top of the atmosphere
+        if (air is not null && top > 1.0)
+        {
+            float xTop = Tx(top - groundAlt);
+            const int Steps = 24;
+            for (int i = 0; i < Steps; i++)
+            {
+                float xa = X0 + 1f + (xTop - X0 - 1f) * i / Steps, xb = X0 + 1f + (xTop - X0 - 1f) * (i + 1) / Steps;
+                double h = Math.Pow(10.0, ((xa + xb) * 0.5 - X0) / 40.0) + groundAlt;
+                double thin = Math.Clamp(h / top, 0.0, 1.0);
+                thin = thin * thin * (3.0 - 2.0 * thin);
+                _p.RectFilled(P(xa, 17f), P(xb, Ty), Mix(BackSky, BackSpace, (float)thin), 0.55f);
+            }
+            for (float x = X0 + 2f; x < xTop; x += 2f)
+            {
+                double h = Math.Pow(10.0, (x - X0) / 40.0) + groundAlt;
+                double atm = air.ComputePressureAtAltitude(Math.Max(0.0, h)) / 101325.0;
+                float chance = 0.25f * (float)Math.Clamp(Math.Sqrt(Math.Max(0.0, atm)), 0.0, 1.6);
+                for (float y = 17.5f; y < Ty - 1.5f; y += 2f)
+                {
+                    uint hash = (uint)(x * 73856093f) ^ (uint)(y * 19349663f);
+                    hash = (hash ^ (hash >> 13)) * 0x5bd1e995u;
+                    hash ^= hash >> 15;
+                    if ((hash & 0xffff) / 65535f >= chance) continue;
+                    Vector2 q = P(x + (hash >> 16 & 7) * 0.2f, y);
+                    _p.RectFilled(q, q + new Vector2(1.3f, 1.3f) * s, Ink, 0.9f);
+                }
+            }
+            _p.Line(P(X0 + 1f, Ty), P(MathF.Min(xTop, X1), Ty), BackSky, 1f, 2f);
+            if (xTop <= X1) _p.Line(P(xTop, 26f), P(xTop, 36f), BackSky, 1f);
+        }
+
+        // --- the tape: hairline, a tick each decade, the ground
+        _p.Line(P(X0, Ty), P(X1, Ty), Dim, 1f);
+        for (int k = 1; k <= 6; k++) _p.Line(P(X0 + 40f * k, 27.5f), P(X0 + 40f * k, 34.5f), Dim, 1f);
+        _p.Line(P(X0, 13f), P(X0, 37f), Leaf, 1f, 2f);
+
+        // --- ten seconds ahead, then the caret
+        float xc = Tx(radar);
+        double ahead = radar + vertical * 10.0;
+        bool hits = ahead <= 0.0 && vertical < 0.0;
+        float xe = hits ? X0 + 2f : Tx(ahead);
+        if (MathF.Abs(xe - xc) > 1f)
+        {
+            Rgb sc = hits ? Warn : Nose;
+            _p.Line(P(xc, Ty), P(xe, Ty), sc, 1f, 2.6f);
+            float dir = MathF.Sign(xe - xc);
+            _p.Line(P(xe - dir * 4f, 27f), P(xe, Ty), sc, 1f, 1.4f);
+            _p.Line(P(xe, Ty), P(xe - dir * 4f, 35f), sc, 1f, 1.4f);
+        }
+        _p.Triangle(P(xc - 4f, 8f), P(xc + 4f, 8f), P(xc, 15f), Ink, 1f, true);
+        _p.Line(P(xc, 15f), P(xc, Ty), Ink, 1f);
+
+        // --- speed, left of the tape
+        bool low = top > 1.0 ? altitude < top * 1.1 : altitude < 30000.0;
+        double speed = low ? _v.GetSurfaceSpeed() : sv.VelocityCci.Length();
+        string sp = Speed(speed);
+        float sw = _p.Text(P(172f, 22f), sp, Ink, 1f, 15f * s, 1f);
+        if (!low)
+        {
+            // a small tilted ring with a dot on it: the speed is the orbital one
+            Vector2 c = P(172f, 22f) - new Vector2(sw + 14f * s, 0f);
+            const int N = 20;
+            Vector2 prev = default;
+            for (int i = 0; i <= N; i++)
+            {
+                float t = i * MathF.Tau / N, ca = MathF.Cos(-20f * Deg), sa = MathF.Sin(-20f * Deg);
+                Vector2 e = new(7f * MathF.Cos(t), 3.8f * MathF.Sin(t));
+                Vector2 p = c + new Vector2(e.X * ca - e.Y * sa, e.X * sa + e.Y * ca) * s;
+                if (i > 0) _p.Line(prev, p, Ink, 1f);
+                prev = p;
+            }
+            _p.Disc(c + new Vector2(6f, -3.2f) * s, 1.6f * s, Ink, 1f);
+        }
+
+        // --- one height number: height above the ground when low, else altitude
+        bool agl = radar < 5000.0;
+        if (agl)
+        {
+            _p.Line(P(451f, 27f), P(463f, 27f), Leaf, 1f, 1.2f);
+            for (int k = 0; k < 3; k++) _p.Line(P(454f + 4f * k, 29.5f), P(452.5f + 4f * k, 32.5f), Leaf, 1f, 1.2f);
+        }
+        _p.Text(P(470f, 22f), Dist(agl ? radar : altitude), agl ? Leaf : Ink, 1f, 15f * s);
+
+        // --- second line: the pressure here, and the climb or sink
+        double here = env.AtmosphericPressure / 101325.0;
+        string pressure = here < 1e-6 ? "VACUUM" : here < 0.01 ? string.Create(CultureInfo.InvariantCulture, $"{env.AtmosphericPressure:0} PA") : string.Create(CultureInfo.InvariantCulture, $"{here:0.00} ATM");
+        _p.Text(P(X0, 45f), pressure, Dim, 1f, 10f * s);
+        string rate = Math.Abs(vertical) < 0.5 ? "LEVEL"
+            : string.Create(CultureInfo.InvariantCulture, $"{(vertical >= 0 ? "CLIMB" : "SINK")} {Math.Abs(vertical):0} M/S");
+        if (hits) rate += string.Create(CultureInfo.InvariantCulture, $" · {radar / -vertical:0} S");
+        _p.Text(P(470f, 45f), rate, hits ? Warn : Dim, 1f, 10f * s);
+
+        // --- gear (ProcAeroParts), far left
+        int gear = GearState(out bool up);
+        if (gear != 0)
+        {
+            Rgb col = up ? Dim : Leaf;
+            if (up)
+            {
+                _p.Line(P(28f, 16f), P(44f, 16f), col, 1f, 1.6f);
+                _p.Circle(P(36f, 24f), 6f * s, col, 1f, 1.6f);
+            }
+            else
+            {
+                _p.Line(P(36f, 12f), P(36f, 21f), col, 1f, 1.6f);
+                _p.Circle(P(36f, 27f), 6f * s, col, 1f, 1.6f);
+            }
+            _hits.Add(new Hit("glance:gear", P(22f, 8f), P(50f, 36f), () => SetGear(!up), null));
+        }
+
+        // --- lights, far right
+        bool on = _v.LightsOn;
+        Rgb lc = on ? Bulb : Dim;
+        _p.Circle(P(604f, 21f), 5.5f * s, lc, 1f, 1.4f);
+        _p.Line(P(601.5f, 28f), P(606.5f, 28f), lc, 1f, 1.4f);
+        if (on)
+            for (int k = 0; k < 5; k++)
+            {
+                float ang = (200f + 35f * k) * Deg;
+                Vector2 d = new(MathF.Cos(ang), MathF.Sin(ang));
+                _p.Line(P(604f, 21f) + d * 8f * s, P(604f, 21f) + d * 11f * s, lc, 1f);
+            }
+        _hits.Add(new Hit("glance:lights", P(590f, 7f), P(618f, 34f), () => _v.ToggleLights(), null));
+
+        // --- names and the tape's scale, under the pointer only
+        if (names)
+        {
+            if (gear != 0) _p.Text(P(36f, 60f), up ? "GEAR UP" : "GEAR DOWN", Dim, 1f, 9f * s, 0.5f);
+            _p.Text(P(172f, 60f), low ? "SURFACE SPEED" : "ORBITAL SPEED", Dim, 1f, 9f * s, 1f);
+            string[] ticks = { "10m", "100m", "1km", "10km", "100km" };
+            for (int k = 0; k < ticks.Length; k++) _p.Text(P(X0 + 40f * (k + 1), 60f), ticks[k], Dim, 1f, 9f * s, 0.5f);
+            _p.Text(P(470f, 60f), agl ? "ABOVE GROUND" : "ALTITUDE", Dim, 1f, 9f * s);
+            _p.Text(P(604f, 60f), on ? "LIGHTS ON" : "LIGHTS OFF", Dim, 1f, 9f * s, 0.5f);
+        }
+    }
+
+    // ---------- the gear of ProcAeroParts, found by name ----------
+    private static bool _gearLooked;
+    private static MethodInfo? _gearList, _gearAnyUp, _gearSet;
+
+    /// <summary>Whether the craft has any ProcAeroParts gear (1) or none (0), and whether any of it is up.</summary>
+    private int GearState(out bool up)
+    {
+        up = false;
+        if (!_gearLooked)
+        {
+            _gearLooked = true;
+            try
+            {
+                Type? t = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("ProcAeroParts.Ksa.GearParts", false)).FirstOrDefault(x => x is not null);
+                const BindingFlags F = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+                _gearList = t?.GetMethod("Gear", F, new[] { typeof(Vehicle) });
+                _gearAnyUp = t?.GetMethod("AnyUp", F, new[] { typeof(Vehicle) });
+                _gearSet = t?.GetMethod("Set", F, new[] { typeof(Vehicle), typeof(bool) });
+                Log.Info(_gearList is not null ? "glance: ProcAeroParts gear found" : "glance: no ProcAeroParts gear in this game");
+            }
+            catch (Exception e) { Log.Error($"glance: looking for ProcAeroParts gear: {e.Message}"); }
+        }
+        if (_gearList is null || _gearAnyUp is null) return 0;
+        try
+        {
+            if (_gearList.Invoke(null, new object[] { _v }) is not System.Collections.IEnumerable list || !list.GetEnumerator().MoveNext()) return 0;
+            up = _gearAnyUp.Invoke(null, new object[] { _v }) is true;
+            return 1;
+        }
+        catch (Exception e) { Log.ErrorOnce("glance gear", e); return 0; }
+    }
+
+    private void SetGear(bool up)
+    {
+        try { _gearSet?.Invoke(null, new object[] { _v, up }); }
+        catch (Exception e) { Log.ErrorOnce("glance gear set", e); }
+    }
+}
