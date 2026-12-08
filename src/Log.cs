@@ -52,6 +52,8 @@ internal static class Settings
     public static bool HideStockGauges { get; private set; } = true;
     /// <summary>Show every name all the time, as if the pointer were over every area at once.</summary>
     public static bool NamesShown { get; set; }
+    /// <summary>The white outline round every bar (Chrome.Outline): on, or off for the plain black bar.</summary>
+    public static bool BarOutline { get; set; } = true;
     /// <summary>Multiplies the size of text and symbols. 1 is sized for a 1080-line screen and scales with height.</summary>
     public static float Scale { get; private set; } = 1f;
     /// <summary>
@@ -87,15 +89,56 @@ internal static class Settings
     public static float TopBacking { get; set; } = DefaultBacking;
     public static float CrewBacking { get; set; } = DefaultBacking;
     public const float DefaultBacking = 0.35f;
+    /// <summary>
+    /// How dark the black behind each of the other groups is (top left, top right, bottom right, the orbit panel, the
+    /// flight panel), by the group's key, 0 to 1. Absent: <see cref="DefaultPlate"/>. Every group has the black behind
+    /// all of its text since 2026-12-04 (Rhen: "a lot of them need black backgrounds fully covering the text"), and a
+    /// fade grip beside its move button. The navball's, the top strip's and the bottom-left group's (the crew's) keep
+    /// their older names in the file.
+    /// </summary>
+    private static readonly Dictionary<string, float> Backings = new();
+    public const float DefaultPlate = 0.5f;
+    public static float BackingOf(string key) => key switch
+    {
+        "nav" => NavBacking, "top" => TopBacking, "bl" => CrewBacking,
+        _ => Backings.TryGetValue(key, out float b) ? b : DefaultPlate,
+    };
+    public static void SetBacking(string key, float v)
+    {
+        v = Math.Clamp(v, 0f, 1f);
+        switch (key)
+        {
+            case "nav": NavBacking = v; break;
+            case "top": TopBacking = v; break;
+            case "bl": CrewBacking = v; break;
+            default: Backings[key] = v; break;
+        }
+    }
 
-    /// <summary>The six panels: the navball, the top-left, top-right, bottom-left and bottom-right groups, and the orbit panel.</summary>
+    /// <summary>The eight panels: the navball, the top-left (time), top-right (events), bottom-left (crew) and bottom-right (stages) groups, the orbit panel, the flight panel and the top strip.</summary>
     public static readonly string[] PanelKeys = { "nav", "tl", "tr", "bl", "br", "orb", "fly", "top" };
     /// <summary>Where each panel was dragged to, as fractions of the game view's width and height. Absent: its default place. The four groups keep theirs in both styles; the navball's counts only off the craft.</summary>
     private static readonly Dictionary<string, System.Numerics.Vector2> Places = new();
 
     public static System.Numerics.Vector2? Place(string key) => Places.TryGetValue(key, out var v) ? v : null;
     public static void SetPlace(string key, System.Numerics.Vector2 v) => Places[key] = System.Numerics.Vector2.Clamp(v, System.Numerics.Vector2.Zero, System.Numerics.Vector2.One);
-    public static void ResetPanels() { Places.Clear(); Sizes.Clear(); NavRadius = 160f; NavBacking = 0.55f; TopBacking = CrewBacking = DefaultBacking; CraftScale = 1f; }
+    public static void ResetPanels() { Places.Clear(); Sizes.Clear(); Backings.Clear(); States.Clear(); MenuBar = true; NavRadius = 160f; NavBacking = 0.55f; TopBacking = CrewBacking = DefaultBacking; CraftScale = 1f; }
+
+    /// <summary>
+    /// Whether each panel is open (0), minimized to its icon (1) or closed (2), by the panel's key. Absent: open.
+    /// The two buttons at the right of a panel's bar set it, and the panel menu at the top right of the view puts a
+    /// panel back (Rhen, 2026-12-06: "each one should get its own icon to collapse and have a menu on the top right
+    /// to open and close them").
+    /// </summary>
+    private static readonly Dictionary<string, int> States = new();
+    public static int StateOf(string key) => States.TryGetValue(key, out int s) ? s : 0;
+    public static void SetState(string key, int state) { if (state <= 0) States.Remove(key); else States[key] = Math.Min(state, 2); }
+    /// <summary>The stages panel shows its details (true) or only the strip of symbols (false). The triangle after its title flips it.</summary>
+    public static bool StagesOpen { get; set; }
+    /// <summary>The crew panel shows the kitten's details (true) or only the portraits and the two meters (false). The triangle after its title flips it (Rhen, 2026-12-06: "the crew UI needs a dropdown").</summary>
+    public static bool CrewOpen { get; set; }
+    /// <summary>The panel bar at the top right shows every panel's icon (true) or is folded to its one mark (false). A click on the mark flips it.</summary>
+    public static bool MenuBar { get; set; } = true;
 
     /// <summary>How big each of the four groups is drawn, in either style, as a multiple of the common size. Absent: 1.</summary>
     private static readonly Dictionary<string, float> Sizes = new();
@@ -128,6 +171,7 @@ internal static class Settings
                     case "enabled": if (bool.TryParse(val, out bool e)) Enabled = e; break;
                     case "hide_stock_gauges": if (bool.TryParse(val, out bool h)) HideStockGauges = h; break;
                     case "names_shown": if (bool.TryParse(val, out bool n)) NamesShown = n; break;
+                    case "bar_outline": if (bool.TryParse(val, out bool bo)) BarOutline = bo; break;
                     case "scale": if (float.TryParse(val, Inv, out float s)) Scale = Math.Clamp(s, 0.5f, 3f); break;
                     case "layout": Panels = val.Equals("panels", StringComparison.OrdinalIgnoreCase); break;
                     case "sphere": VehicleScale = val.Equals("vehicle", StringComparison.OrdinalIgnoreCase); break;
@@ -137,6 +181,9 @@ internal static class Settings
                     case "nav_backing": if (float.TryParse(val, Inv, out float nb)) NavBacking = Math.Clamp(nb, 0f, 1f); break;
                     case "top_backing": if (float.TryParse(val, Inv, out float tb)) TopBacking = Math.Clamp(tb, 0f, 1f); break;
                     case "crew_backing": if (float.TryParse(val, Inv, out float cb)) CrewBacking = Math.Clamp(cb, 0f, 1f); break;
+                    case "stages_details": if (bool.TryParse(val, out bool sd)) StagesOpen = sd; break;
+                    case "crew_details": if (bool.TryParse(val, out bool cd)) CrewOpen = cd; break;
+                    case "panel_bar": MenuBar = !val.Equals("folded", StringComparison.OrdinalIgnoreCase); break;
                     default:
                         if (key.StartsWith("place_", StringComparison.Ordinal))
                         {
@@ -145,6 +192,8 @@ internal static class Settings
                                 SetPlace(key[6..], new System.Numerics.Vector2(x, y));
                         }
                         else if (key.StartsWith("size_", StringComparison.Ordinal) && float.TryParse(val, Inv, out float sz)) SetPanelScale(key[5..], sz);
+                        else if (key.StartsWith("backing_", StringComparison.Ordinal) && float.TryParse(val, Inv, out float bk)) SetBacking(key[8..], bk);
+                        else if (key.StartsWith("panel_", StringComparison.Ordinal)) SetState(key[6..], val.Equals("closed", StringComparison.OrdinalIgnoreCase) ? 2 : val.Equals("minimized", StringComparison.OrdinalIgnoreCase) ? 1 : 0);
                         break;
                 }
             }
@@ -169,6 +218,7 @@ internal static class Settings
                 $"hide_stock_gauges = {(HideStockGauges ? "true" : "false")}",
                 "# names_shown: show every name all the time, not only under the pointer.",
                 $"names_shown = {(NamesShown ? "true" : "false")}",
+                $"bar_outline = {(BarOutline ? "true" : "false")}",
                 "# scale: size of text and symbols. 1 fits a 1080-line screen and grows with the screen's height.",
                 $"scale = {Scale.ToString(Inv)}",
                 "# layout: craft (the navball is a sphere round the craft) or panels (the navball is a panel you drag about).",
@@ -191,9 +241,23 @@ internal static class Settings
             };
             foreach (string key in PanelKeys)
                 if (Places.TryGetValue(key, out var v)) lines.Add($"place_{key} = {v.X.ToString("F4", Inv)},{v.Y.ToString("F4", Inv)}");
+            // the panel bar's top right corner, once it has been pulled away from the view's own
+            if (Places.TryGetValue("menu", out var mv)) lines.Add($"place_menu = {mv.X.ToString("F4", Inv)},{mv.Y.ToString("F4", Inv)}");
             lines.Add("# size_*: how big each group is drawn, 0.6 to 2.2. Delete a line for the common size.");
             foreach (string key in PanelKeys)
                 if (Sizes.TryGetValue(key, out float sc)) lines.Add($"size_{key} = {sc.ToString("F2", Inv)}");
+            lines.Add("# backing_*: how dark the black behind each other group is, 0 (clear) to 1 (solid). Delete a line for the usual 0.50.");
+            foreach (string key in PanelKeys)
+                if (Backings.TryGetValue(key, out float bk)) lines.Add($"backing_{key} = {bk.ToString("F2", Inv)}");
+            lines.Add("# panel_*: open, minimized (only its icon shows, where the panel was) or closed (the menu at the top right brings it back).");
+            foreach (string key in PanelKeys)
+                lines.Add($"panel_{key} = {(StateOf(key) switch { 1 => "minimized", 2 => "closed", _ => "open" })}");
+            lines.Add("# stages_details: the stages panel shows each stage's figures (true) or only the strip of symbols (false).");
+            lines.Add($"stages_details = {(StagesOpen ? "true" : "false")}");
+            lines.Add("# crew_details: the crew panel shows the kitten's doses, life support, EVA and MOVE (true) or only the portraits and the two meters (false).");
+            lines.Add($"crew_details = {(CrewOpen ? "true" : "false")}");
+            lines.Add("# panel_bar: the bar of panel icons at the top right is shown, or folded to its one mark.");
+            lines.Add($"panel_bar = {(MenuBar ? "shown" : "folded")}");
             File.WriteAllLines(FilePath, lines);
             _stamp = File.GetLastWriteTimeUtc(FilePath);
         }

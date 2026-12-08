@@ -38,9 +38,11 @@ internal sealed partial class Hud
     private void FlightPanel()
     {
         _flyHeight = 0f;
+        if (!Shown("fly")) return;
         _ts = _ts0 * Settings.PanelScale("fly");
+        Plate("fly");
         try { FlightPanelBody(); }
-        finally { _ts = _ts0; }
+        finally { PlateEnd(); _ts = _ts0; }
     }
 
     private void FlightPanelBody()
@@ -56,7 +58,7 @@ internal sealed partial class Hud
         bool flying = _v.Props.Situation is Situation.Freefall or Situation.Maneuvering;
         bool names = Show("fly");
 
-        // in airplane mode the sphere itself carries the speed, the Mach number, the air load and the nose's angle
+        // in airplane mode the sphere carries the nose's angle, and the glance strip the Mach number and the air load
         bool air = ForceFlight || (!Settings.Plane && _v.PhysicsEnvironment.AtmosphericDensity > 1e-5f && speed > 3.0);
         bool land = ForceFlight || (flying && radar < 30e3 && speed > 1.0 && (vertical < -0.5 || radar < 500.0));
         Vehicle? other = _v.Target as Vehicle;
@@ -72,47 +74,10 @@ internal sealed partial class Hud
         _flyHeight = MathF.Max(0f, y - 22f);
     }
 
-    /// <summary>
-    /// Airplane mode: speed on the left of the sphere and height on the right, just inside its rim, where a
-    /// pilot's eye already is. Left: speed over the ground, the Mach number, the dynamic pressure (which
-    /// turns amber and red towards the limit the game breaks a craft at). Right: height above the ground
-    /// itself, the climb or sink rate, and a warning: SINK RATE when coming down fast close to the ground,
-    /// otherwise the time to the ground once it is under a minute.
-    /// </summary>
-    private void PlaneReadouts()
-    {
-        if (!Settings.Plane || _v.Parent is not { } body) return;
-        ref readonly StateVectors sv = ref _v.Orbit.StateVectors;
-        double dist = sv.PositionCci.Length();
-        if (!(dist > 1.0)) return;
-        double speed = _v.GetSurfaceSpeed(), vertical = double3.Dot(sv.VelocityCci, sv.PositionCci / dist), radar = _v.GetRadarAltitude();
-        ref readonly PhysicsEnvironment env = ref _v.PhysicsEnvironment;
-        float s = _ts;
-        Vector2 left = _c + new Vector2(-_rs * 0.88f, 0f), right = _c + new Vector2(_rs * 0.88f, 0f);
-
-        _p.Text(left + new Vector2(0f, -10f * s), Speed(speed), Ink, 1f, 14f * s);
-        float y = 8f * s;
-        if (env.SpeedOfSound > 1f && env.AtmosphericDensity > 0f)
-        {
-            _p.Text(left + new Vector2(0f, y), "M " + (speed / env.SpeedOfSound).ToString("F2", CultureInfo.InvariantCulture), Ink, 0.95f, 11f * s);
-            y += 15f * s;
-            double q = _v.ComputeDynamicPressure(), limit = _v.StructuralLoad.MaxDynamicPressure;
-            if (!(limit > 0.0)) limit = 200e3;
-            double part = q / limit;
-            _p.Text(left + new Vector2(0f, y), Pressure(q), part > 0.85 ? Warn : part > 0.6 ? Charge : Dim, 1f, 10.5f * s);
-        }
-        if (Near(left)) _p.Text(left + new Vector2(0f, -27f * s), "SPEED", Dim, 1f, 9f * s);
-
-        _p.Text(right + new Vector2(0f, -10f * s), Dist(Math.Max(0.0, radar)), Ink, 1f, 14f * s, 1f);
-        _p.Text(right + new Vector2(0f, 8f * s), (vertical >= 0.0 ? "+" : "-") + Speed(Math.Abs(vertical)), Math.Abs(vertical) < 0.05 ? Dim : Ink, 0.95f, 11f * s, 1f);
-        if (vertical < -0.5 && radar > 0.5)
-        {
-            double g = body.Mu / (dist * dist), fall = (vertical + Math.Sqrt(vertical * vertical + 2.0 * g * radar)) / g;
-            if (radar < 400.0 && vertical < -8.0) _p.Text(right + new Vector2(0f, 23f * s), "SINK RATE", Warn, 1f, 10.5f * s, 1f);
-            else if (fall < 60.0) _p.Text(right + new Vector2(0f, 23f * s), "GROUND " + Dur(fall), Charge, 1f, 10.5f * s, 1f);
-        }
-        if (Near(right)) _p.Text(right + new Vector2(0f, -27f * s), "ABOVE GROUND", Dim, 1f, 9f * s, 1f);
-    }
+    // Airplane mode once had the speed, the Mach number and the dynamic pressure at the sphere's left side and the
+    // height above the ground, the climb or sink rate and a ground warning at its right (PlanePrep, PlaneReadouts,
+    // InPlaneText). Rhen had them taken off, 2026-12-05: "can you clear the speedometer and altimeter on the navball
+    // and lets just leave it to the top bar to display that". All of it is on the glance strip now (HudGlance.cs).
 
     private static string Pressure(double pascals) =>
         pascals >= 1000.0 ? (pascals / 1000.0).ToString(pascals >= 100e3 ? "F0" : "F1", CultureInfo.InvariantCulture) + " kPa" : pascals.ToString("F0", CultureInfo.InvariantCulture) + " Pa";

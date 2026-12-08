@@ -111,6 +111,20 @@ internal static class Alerts
     /// <summary>The bottom of the HUD's glance strip on screen: the crew clock starts below it.</summary>
     public static float Floor;
 
+    /// <summary>
+    /// Where the crew clock's first line starts and the text scale it is drawn at: under the HUD's top-left group, at
+    /// that group's size (Hud.CornersBody sets both each frame). Zero scale: the HUD has not drawn yet, and the clock
+    /// keeps its old place at the left edge.
+    /// </summary>
+    public static Vector2 CrewAt;
+    public static float CrewScale;
+    /// <summary>The box round the crew clock's lines this frame, for the top-left group's black; null when it shows nothing.</summary>
+    public static (Vector2 Min, Vector2 Max)? CrewBox;
+    /// <summary>The time panel is minimized or closed: the crew clock, which is that panel's alert line, is not drawn (Hud.CornersBody sets it each frame).</summary>
+    public static bool CrewHidden;
+    /// <summary>The worst of the crew clock's lines, drawn or not: 0 none, 1 caution (amber), 2 warning (a kitten incapacitated or dying, red). It colors the icon of a time panel that is not open.</summary>
+    public static int CrewLevel;
+
     private static readonly List<CrewEvent> Events = new();
     private static Vector2 _crewMin, _crewMax;
     private static readonly Rgb Warn = new(0xff, 0x5d, 0x4d);
@@ -118,28 +132,34 @@ internal static class Alerts
     private static void DrawCrew()
     {
         PushDown = 0f;
+        CrewBox = null;
+        CrewLevel = 0;
         if (!CrewClock.IsShown || !CrewClock.HasHazards || Universe.CurrentSystem is not { } sys) return;
         Events.Clear();
         foreach (Astronomical a in sys.All.AsSpan())
             if (a is Vehicle { NextCrewEvent: { } ev }) Events.Add(ev);
         Events.Sort(CrewCountdown.Comparison);
+        foreach (CrewEvent ev in Events) CrewLevel = Math.Max(CrewLevel, (int)ev.Stage >= 2 ? 2 : ev.Stage == CrewStage.Low ? 0 : 1);
+        if (CrewHidden) { _crewMin = _crewMax = Vector2.Zero; return; }
         Vehicle? back = CrewClock.FindReturnVessel();
         if (Events.Count == 0 && back is null) { _crewMin = _crewMax = Vector2.Zero; return; }
 
         ImGuiViewportPtr vp = ImGui.GetMainViewport();
-        float ts = Math.Clamp(vp.Size.Y / 1080f, 0.8f, 1.7f) * Settings.Scale;
+        float ts = CrewScale > 0f ? CrewScale : Math.Clamp(vp.Size.Y / 1080f, 0.8f, 1.7f) * Settings.Scale;
         float2 mp = ImGui.GetMousePos();
         Vector2 mouse = new(mp.X, mp.Y), pad = new(12f * ts, 6f * ts);
         bool open = Events.Count > 1 && mouse.X >= _crewMin.X - pad.X && mouse.X <= _crewMax.X + pad.X && mouse.Y >= _crewMin.Y - pad.Y && mouse.Y <= _crewMax.Y + pad.Y;
         int rows = Math.Min(open ? 8 : 1, Events.Count);
 
         P.Begin(ImGui.GetForegroundDrawList());
-        // Small and quiet at the left edge, between the top-left group and the orbit panel (the owner, 2026-11-28:
+        // Small and quiet under the HUD's top-left group, wherever that group is (CrewAt; it had a fixed place at the
+        // left edge, and the group dragged there was drawn over it, 2026-12-04). The owner, 2026-11-28:
         // "can we move that somewhere to the side that isn't used and make it much less important for now?
         // eventually we should make a life support tab"). Only a kitten close to harm (stage 2 and worse:
         // incapacitated or dying) is drawn in full red; the rest are dimmed.
         const float Size = 9.5f;
         float lh = 14f * ts, x0 = vp.Pos.X + MathF.Max(14f, 22f * ts) + 14f * ts, y = vp.Pos.Y + vp.Size.Y * 0.22f;
+        if (CrewScale > 0f) { x0 = CrewAt.X; y = CrewAt.Y; }
         var spots = new List<(Vector2 Min, Vector2 Max, Action Act)>();
         for (int i = 0; i < rows; i++)
         {
@@ -173,6 +193,7 @@ internal static class Alerts
         if (spots.Count == 0) return;
         _crewMin = spots[0].Min; _crewMax = spots[0].Max;
         foreach (var sp in spots) { _crewMin = Vector2.Min(_crewMin, sp.Min); _crewMax = Vector2.Max(_crewMax, sp.Max); }
+        CrewBox = (_crewMin, _crewMax);
         PushDown = 0f;          // off the top centre now: the alerts keep their own place
 
         // the clicks: one window with no look of its own over the lines, one invisible button a line

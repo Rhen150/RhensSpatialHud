@@ -294,7 +294,7 @@ internal static class Scenario
                     Settings.SetPlace("tl", new System.Numerics.Vector2(0.4f, 0.4f));
                     Settings.SetPanelScale("br", 1.6f);
                     Settings.Panels = true;
-                    Log.Info($"CLICK btn:reset -> {hud.Click("btn:reset")}, tl place {(Settings.Place("tl") is null ? "default" : "moved")}, br size {Settings.PanelScale("br"):F1}, panels {Settings.Panels}");
+                    Log.Info($"CLICK btn:reset -> {hud.Click("btn:reset") && hud.Click("btn:reset")}, tl place {(Settings.Place("tl") is null ? "default" : "moved")}, br size {Settings.PanelScale("br"):F1}, panels {Settings.Panels}");
                     // a life support message as the game raises one, for the next pictures to show in the HUD's look
                     TimedAlert.CreateWarning("Test kitten: Oxygen runs out in 1h 20m.", 12.0);
                     Log.Info($"CLICK btn:plane -> {hud.Click("btn:plane")}, airplane now {Settings.Plane}");
@@ -320,6 +320,34 @@ internal static class Scenario
                     return;
                 case 35:
                     if (Shot(t, hud, "orbit panel, escaping", 4.0)) Next(t);
+                    return;
+                case 36:  // the bars (2026-12-06): minimize, close and the panel menu, by the same clicks the pointer makes
+                    hud.ForceNames = false;
+                    if (t - _stepAt < 1.0) return;
+                    Log.Info($"CLICK bar:min:tl -> {hud.Click("bar:min:tl")}, bar:min:bl -> {hud.Click("bar:min:bl")}, bar:min:orb -> {hud.Click("bar:min:orb")}, bar:close:tr -> {hud.Click("bar:close:tr")}, " +
+                        $"states tl {Settings.StateOf("tl")} bl {Settings.StateOf("bl")} orb {Settings.StateOf("orb")} tr {Settings.StateOf("tr")}");
+                    Next(t);
+                    return;
+                case 37:
+                    hud.ForceNames = true;      // the menu's row of icons shows, as under the pointer
+                    if (!Shot(t, hud, "three panels minimized, one closed, the panel menu open")) return;
+                    hud.ForceNames = false;
+                    Next(t);
+                    return;
+                case 38:
+                    if (!Shot(t, hud, "the same at rest: minimized icons, the menu shut")) return;
+                    hud.ForceNames = true;
+                    Next(t);
+                    return;
+                case 39:
+                    if (t - _stepAt < 0.6) return;
+                    Log.Info($"CLICK bar:open:tl -> {hud.Click("bar:open:tl")}, bar:open:bl -> {hud.Click("bar:open:bl")}, menu:panel:spatialhud:tr -> {hud.Click("menu:panel:spatialhud:tr")}, menu:panel:spatialhud:orb -> {hud.Click("menu:panel:spatialhud:orb")}, " +
+                        $"states tl {Settings.StateOf("tl")} bl {Settings.StateOf("bl")} orb {Settings.StateOf("orb")} tr {Settings.StateOf("tr")}");
+                    hud.ForceNames = false;
+                    Next(t);
+                    return;
+                case 40:
+                    if (Shot(t, hud, "every panel open again")) Next(t);
                     return;
                 default:
                     _aim = false;

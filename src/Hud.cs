@@ -42,7 +42,7 @@ internal sealed partial class Hud
     // ---------- colours ----------
     private static readonly Rgb Ink = new(0xe6, 0xeb, 0xf2), Dim = new(0x8e, 0x9b, 0xb0);
     private static readonly Rgb Sky = new(0x5a, 0xa9, 0xff), Ground = new(0xc0, 0x8a, 0x4a);
-    private static readonly Rgb Warn = new(0xff, 0x5d, 0x4d), Nose = new(0xff, 0x8a, 0x3c), Charge = new(0xff, 0xc8, 0x57);
+    private static readonly Rgb Warn = new(0xff, 0x5d, 0x4d), Nose = new(0xff, 0x8a, 0x3c), Charge = new(0xff, 0xc8, 0x57), HoldPink = new(0xff, 0x7b, 0xea);
     // the nose's reticle: lime green when its inside face is seen, amber when its outside face is seen (the
     // owner changed them from green and red, 2026-11-28)
     private static readonly Rgb NoseIn = new(0xa6, 0xff, 0x3a), NoseOut = new(0xff, 0xb0, 0x1f);
@@ -58,7 +58,14 @@ internal sealed partial class Hud
     public const double VehicleSphereScale = 1.12;
 
     /// <summary>An area that takes a click, or (with <c>Drag</c>) a press and pull: the pull is handed over in pixels, frame by frame.</summary>
-    internal readonly record struct Hit(string Id, Vector2 Min, Vector2 Max, Action Act, Action<Vector2>? Drag = null);
+    /// <summary>
+    /// A place that takes the pointer. With <paramref name="Drag"/> it is pulled and <paramref name="Act"/> is not
+    /// run, unless <paramref name="Both"/> is set: then a press let go without the pointer having moved is a click
+    /// (the panel bar's icons, which open and close panels and are also what the bar is moved by).
+    /// </summary>
+    internal readonly record struct Hit(string Id, Vector2 Min, Vector2 Max, Action Act, Action<Vector2>? Drag = null, bool Both = false);
+    /// <summary>How far the pointer has gone, in pixels, in the pull now in progress.</summary>
+    private float _pullDist;
     private readonly record struct Mark(string Kind, double3 Dir, Rgb Col, string Name, Enum? Opt, string? L1, string? L2);
 
     private readonly Pen _p = new();
@@ -90,6 +97,75 @@ internal sealed partial class Hud
     private Vector2 _craftAt;
     private bool _craftSeen, _snapArmed = true, _snapHold;
     private float _snapT;
+
+    // ---------- the black behind each group ----------
+    /// <summary>
+    /// Every group has black behind all of it (Rhen, 2026-12-04: "a lot of them need black backgrounds fully covering
+    /// the text"). The box is what the group drew last frame (the pen's bounds), with a margin, so it covers whatever
+    /// the group shows. It holds still while the pointer is on the group: the names that show only under the pointer
+    /// do not make it grow. How dark each is: Settings.BackingOf, set by the opacity control on the group's bar.
+    /// </summary>
+    private static readonly string[] PlateKeys = { "nav", "tl", "tr", "bl", "br", "orb", "fly" };
+    private readonly Dictionary<string, (Vector2 Min, Vector2 Max)> _boxes = new(), _boxNow = new();
+    private string? _plateKey;
+    /// <summary>When the reset button was first clicked (_clock): a second click within three seconds does the reset.</summary>
+    private double _resetArmedAt = -1e9;
+
+    /// <summary>Starts a group: draws the black where the group was last frame, then measures what it draws now.</summary>
+    private void Plate(string key)
+    {
+        PlateEnd();
+        // The navball gets no black at all. A black frame round the whole ball was tried and taken off again
+        // (Rhen, 2026-12-04: "lets remove the black frame from the navball"), and the boxes behind its readouts, the
+        // dark disc in space and the band behind the attitude list went the next day ("remove the black background
+        // from anywhere it exists on the navball"). Every other panel gets its black and, on top of it, its bar (Frame).
+        if (key != "nav" && _boxes.TryGetValue(key, out var b)) Frame(key, b.Min, b.Max, new Vector2(10f, 7f) * _ts0);
+        Measure(key);
+    }
+
+    /// <summary>Measures what is drawn from here as part of a group, without drawing its black again (the crew, which is drawn after the rest of its group).</summary>
+    private void Measure(string key)
+    {
+        PlateEnd();
+        _p.ResetBounds();
+        _plateKey = key;
+    }
+
+    private void PlateEnd()
+    {
+        if (_plateKey is not { } key) return;
+        _plateKey = null;
+        if (_p.HasBounds) Include(key, _p.BoundsMin, _p.BoundsMax);
+    }
+
+    private void Include(string key, Vector2 min, Vector2 max)
+    {
+        if (_boxNow.TryGetValue(key, out var have)) { min = Vector2.Min(min, have.Min); max = Vector2.Max(max, have.Max); }
+        _boxNow[key] = (min, max);
+    }
+
+    /// <summary>The frame's boxes become the ones the black is drawn from next frame.</summary>
+    private void KeepBoxes()
+    {
+        PlateEnd();
+        if (Alerts.CrewBox is { } crew && _boxNow.ContainsKey("tl")) Include("tl", crew.Min, crew.Max);
+        foreach (string key in PlateKeys)
+        {
+            if (!_boxNow.TryGetValue(key, out var now)) { _boxes.Remove(key); continue; }
+            // (a panel just collapsed, expanded or reopened is followed at once: _refresh)
+            if (!_refresh.Contains(key) && _boxes.TryGetValue(key, out var old) && _dragId is null && !Settings.NamesShown && !ForceNames)
+            {
+                Vector2 m = new Vector2(14f, 12f) * _ts0;
+                bool over = _mouse.X >= old.Min.X - m.X && _mouse.X <= old.Max.X + m.X && _mouse.Y >= old.Min.Y - m.Y && _mouse.Y <= old.Max.Y + m.Y;
+                // the bar is part of the panel: the pointer on it holds the box still as well
+                if (_frames.TryGetValue(key, out var f) && _mouse.X >= f.Min.X - m.X && _mouse.X <= f.Max.X + m.X && _mouse.Y >= f.Min.Y - m.Y && _mouse.Y <= f.Max.Y + m.Y) over = true;
+                if (over || _zone == key || (key == "nav" && _zone is "left" or "right" or "top" or "bottom")) continue;
+            }
+            _boxes[key] = now;
+        }
+        _boxNow.Clear();
+        _refresh.Clear();
+    }
     /// <summary>The invisible window that takes the click is brought in front of every other window (the HUD-off button, which may be over a stock gauge).</summary>
     private bool _hitOnTop;
     /// <summary>The controls did not fit bent along the bottom of the rim and were drawn as a straight row (last frame).</summary>
@@ -129,8 +205,11 @@ internal sealed partial class Hud
     public bool StockStaging;
     private double _doseMsvH = double.NaN, _sinceSlow = 99.0, _stageAnimAt = -1e9;
     private int _lastNext = int.MinValue;
+    private bool _apListed = true;
     private Enum _lastTarget = FlightComputerAttitudeTrackTarget.Prograde;
 
+    /// <summary>The lines the top-right group has: one for each coming event, one more for its NEXT heading when names are always shown, and never none.</summary>
+    private int EventRows => Math.Max(1, _events.Count + (_events.Count > 0 && (Settings.NamesShown || ForceNames) ? 1 : 0));
     private bool Show(string zone) => Settings.NamesShown || ForceNames || _zone == zone;
     private bool Near(Vector2 p) => Settings.NamesShown || ForceNames || Vector2.Distance(p, _mouse) < 24f * _ts;
     private static float2 F(Vector2 v) => new(v.X, v.Y);
@@ -139,6 +218,7 @@ internal sealed partial class Hud
     // =====================================================================================================
     public void Draw(double dt)
     {
+        Chrome.Outline = Settings.BarOutline;      // the settings list's BARS choice, for every bar drawn this frame
         _hits.Clear();
         _late.Clear();
         _marks.Clear();
@@ -169,18 +249,31 @@ internal sealed partial class Hud
             SetupSphere(cam, vp.Mode == CameraMode.Map);
             PlaceCorners();
             _zone = ZoneAt(_mouse);
+            _navHot = NavHot();
+            _frames.Clear();
+            _tip = null;
 
             _sinceSlow += Math.Clamp(dt, 0.0, 0.25);
-            if (_sinceSlow >= 0.25) { _sinceSlow = 0.0; Guard("gather", Gather); }
+            if (_sinceSlow >= 0.25) { _sinceSlow = 0.0; Guard("gather", Gather); Guard("crew alert", () => _crewAlert = CrewAlert()); }
 
-            if (!_attached) Guard("backing", Backing);
-            _p.Circle(_c, _rs, Dim, 0.4f);
-            Guard("navball", Navball);
-            Guard("airplane", PlaneReadouts);
-            Guard("engine", RimLeft);
-            Guard("tanks", RimRight);
-            Guard("top", RimTop);
-            Guard("controls", RimBottom);
+            _plateKey = null;
+            if (Shown("nav"))
+            {
+                Guard("belts", Belts);
+                // The circle round the ball: one plain line, without the dark edge the HUD's other lines have, which
+                // made it read three pixels thick (Rhen, 2026-12-06: "the circle that surrounds the navball should be
+                // a bit thinner").
+                _p.Under = false;
+                _p.Circle(_c, _rs, Ink, 0.5f, 0.6f);
+                _p.Under = true;
+                Guard("navball", Navball);
+                Guard("engine", RimLeft);
+                Guard("tanks", RimRight);
+                Guard("top", RimTop);
+                Guard("controls", RimBottom);
+            }
+            else { MenuOpen = false; SettingsOpen = false; }      // the attitude and settings lists hang on the ball
+            PlateEnd();
             Guard("corners", Corners);
             Guard("crew", Crew);
             Guard("orbit", OrbitPanel);
@@ -211,6 +304,9 @@ internal sealed partial class Hud
                 for (int i = 0; i < l.Lines.Length; i++)
                     _p.Text(at + new Vector2(0, i * 16f * _ts), l.Lines[i].S, l.Lines[i].Col, l.Alpha, l.Lines[i].Size * _ts, l.Align);
             }
+            Guard("panel menu", DrawPanelMenu);
+            DrawTip();
+            KeepBoxes();
         }
         finally
         {
@@ -420,13 +516,15 @@ internal sealed partial class Hud
     {
         float m = MathF.Max(14f, 22f * _ts);
         Vector2 At(string key, Vector2 corner) => Settings.Place(key) is { } p ? _vpMin + new Vector2(p.X * _w, p.Y * _h) : corner;
-        _aTL = At("tl", _vpMin + new Vector2(m, _top + m + 6f * _ts));
-        _aTR = At("tr", new Vector2(_vpMax.X - m, _vpMin.Y + _top + m + 6f * _ts));
+        // (each top panel's own place is low enough for its bar to clear the game's menu bar; the top-right one
+        // also clears the panel menu, which has the very corner)
+        _aTL = At("tl", _vpMin + new Vector2(m, _top + 45f * _ts));
+        _aTR = At("tr", new Vector2(_vpMax.X - m, _vpMin.Y + _top + 80f * _ts));
         _aBL = At("bl", new Vector2(_vpMin.X + m, _vpMax.Y - m));
         // (left of the corner by enough to leave the reset button the very corner to itself)
         _aBR = At("br", new Vector2(_vpMax.X - m - 46f * _ts, _vpMax.Y - m));
         _aFly = At("fly", new Vector2(_vpMax.X - m - (FlyWidth + 6f) * _ts, _vpMin.Y + _top + (_h - _top) * 0.5f - 130f * _ts));
-        _aTop = At("top", new Vector2(_vpMin.X + _w * 0.5f, _vpMin.Y + _top + 8f * _ts));
+        _aTop = At("top", new Vector2(_vpMin.X + _w * 0.5f, _vpMin.Y + _top + 32f * _ts));
         _aOrb = At("orb", new Vector2(_vpMin.X + m, _vpMin.Y + _top + (_h - _top) * 0.5f - 172f * _ts));
     }
 
@@ -436,23 +534,11 @@ internal sealed partial class Hud
     /// own drawing (Blender, 2026-11-27), unchanged: a circle of radius 1 at the origin stands for the navball,
     /// y runs up, and the three pictures sit in a row at the bottom right corner of the circle's square,
     /// which is the point (1, -1). So the same numbers give each picture's shape, its size against the
-    /// navball, and its place in the row.
+    /// navball, and its place in the row. Of his three, the settings picture is still drawn; scale and move
+    /// went to the panels' bars on 2026-12-06 (git has the two drawings).
     /// </summary>
     private sealed record Glyph(float[] V, int[] E, int[][] F);
 
-    private static readonly Glyph GlyphScale = new(
-        new[] { 0.964f, -1f, 1f, -1f, 0.9325f, -1f, 1f, -0.964f, 1f, -0.9325f, 0.9662f, -0.9662f },
-        new[] { 5, 4, 0, 1, 1, 3, 3, 0, 2, 5 },
-        new[] { new[] { 0, 1, 3 } });
-    private static readonly Glyph GlyphMove = new(
-        new[]
-        {
-            0.8666f, -1f, 0.9008f, -0.9659f, 0.8325f, -0.9659f, 0.8666f, -0.9318f, 0.8599f, -0.9932f, 0.8393f, -0.9727f,
-            0.8734f, -0.9386f, 0.894f, -0.9591f, 0.894f, -0.9727f, 0.8734f, -0.9932f, 0.8393f, -0.9591f, 0.8599f, -0.9386f,
-            0.8463f, -0.9659f, 0.8666f, -0.9863f, 0.887f, -0.9659f, 0.8666f, -0.9455f,
-        },
-        new[] { 15, 12, 12, 13, 13, 14, 14, 15, 2, 5, 10, 2, 4, 0, 0, 9, 8, 1, 1, 7, 6, 3, 3, 11 },
-        new[] { new[] { 12, 13, 14, 15 } });
     private static readonly Glyph GlyphSettings = new(
         new[]
         {
@@ -473,26 +559,7 @@ internal sealed partial class Hud
         return new Glyph(v, edges, faces);
     }
 
-    // The two mode pictures are mine, kept simple at the owner's word ("go ahead and draw the rocket and
-    // plane, keep them relatively simple", 2026-11-27): a rocket, and an airplane seen from above with its
-    // nose up. The rocket has a small engine bell under it and no legs (the owner, 2026-11-28: "instead of
-    // landing legs just put a small nozzle on the bottom"). They take the next two places left of the
-    // settings button.
-    private static readonly Glyph GlyphRocket = Boxed(0.5325f,
-        new[] { 0.5f, 1f, 0.7f, 0.7f, 0.7f, 0.26f, 0.3f, 0.26f, 0.3f, 0.7f, 0.57f, 0.26f, 0.66f, 0.04f, 0.34f, 0.04f, 0.43f, 0.26f },
-        new[] { 0, 1, 1, 2, 2, 3, 3, 4, 4, 0, 5, 6, 6, 7, 7, 8 },
-        new[] { new[] { 0, 1, 2, 3, 4 }, new[] { 5, 6, 7, 8 } });
-    private static readonly Glyph GlyphPlane = Boxed(0.6325f,
-        new[]
-        {
-            0.5f, 1f, 0.59f, 0.8f, 0.57f, 0.06f, 0.43f, 0.06f, 0.41f, 0.8f,
-            0.57f, 0.64f, 1f, 0.36f, 1f, 0.25f, 0.57f, 0.4f,
-            0.43f, 0.64f, 0f, 0.36f, 0f, 0.25f, 0.43f, 0.4f,
-            0.56f, 0.2f, 0.8f, 0.06f, 0.8f, 0f, 0.56f, 0.07f,
-            0.44f, 0.2f, 0.2f, 0.06f, 0.2f, 0f, 0.44f, 0.07f,
-        },
-        Array.Empty<int>(),
-        new[] { new[] { 0, 1, 2, 3, 4 }, new[] { 5, 6, 7, 8 }, new[] { 9, 12, 11, 10 }, new[] { 13, 14, 15, 16 }, new[] { 17, 20, 19, 18 } });
+    // The two mode buttons' pictures are the icon set's rocket and airplane now (Buttons, IconButton).
     private static readonly Rgb BtnRocket = new(0xff, 0x8a, 0x3c), BtnPlane = new(0x5f, 0xe0, 0xc8);
 
     /// <summary>
@@ -537,28 +604,7 @@ internal sealed partial class Hud
     /// with <paramref name="drag"/> is pressed and pulled; one with <paramref name="act"/> is clicked. Its
     /// name shows above it while the pointer is on it.
     /// </summary>
-    /// <summary>
-    /// A fade grip: a small circle filled from the bottom as far as its backing is dark. Pull right or up for
-    /// darker, left or down for clearer; under the pointer it reads BACKING and the percentage. First made for
-    /// the navball panel, then given to the top strip and the crew (2026-11-30).
-    /// </summary>
-    private void FadeGrip(string id, Vector2 at, float level, Action<float> set)
-    {
-        bool hot = _dragId == id || Vector2.Distance(at, _mouse) < 10f * _ts0;
-        Rgb col = hot ? Ink : Dim;
-        float a = hot ? 1f : 0.6f, rr = 5.5f * _ts0;
-        for (float yy = rr - 1f; yy > rr - 2f * rr * level; yy -= 1f)
-        {
-            float hw = MathF.Sqrt(MathF.Max(0f, rr * rr - yy * yy));
-            _p.Line(at + new Vector2(-hw, yy), at + new Vector2(hw, yy), col, a * 0.8f);
-        }
-        _p.Circle(at, rr, col, a);
-        if (hot) _p.Text(at + new Vector2(0f, -rr - 11f * _ts0), string.Create(CultureInfo.InvariantCulture, $"BACKING {MathF.Round(level * 100f):0}%"), Ink, 1f, 10f * _ts0, 0.5f);
-        _hits.Add(new Hit(id, at - new Vector2(10f, 11f) * _ts0, at + new Vector2(10f, 11f) * _ts0, () => { },
-            d => set(Math.Clamp(level + (d.X - d.Y) * 0.006f, 0f, 1f))));
-    }
-
-    private void Button(string id, Glyph g, Vector2 corner, float unit, Rgb col, string name, Action? act, Action<Vector2>? drag, bool lit = false, float nameAlign = 0.5f, float width = 0f)
+    private void Button(string id, Glyph g, Vector2 corner, float unit, Rgb col, string name, Action? act, Action<Vector2>? drag, bool lit = false, float nameAlign = 0.5f, float width = 0f, Vector2? nameAt = null)
     {
         int n = g.V.Length / 2;
         Span<Vector2> p = stackalloc Vector2[n];
@@ -575,7 +621,8 @@ internal sealed partial class Hud
         foreach (int[] f in g.F)
             for (int i = 1; i + 1 < f.Length; i++) _p.Triangle(p[f[0]], p[f[i]], p[f[i + 1]], col, a, true);
         for (int i = 0; i + 1 < g.E.Length; i += 2) _p.Line(p[g.E[i]], p[g.E[i + 1]], col, a, width);
-        if (hot) _p.Text(new Vector2(nameAlign >= 1f ? mid.X + half.X : mid.X, mid.Y - half.Y - 9f * _ts0), name, col, 1f, 10f * _ts0, nameAlign);
+        if (hot && nameAt is { } beside) _p.Text(beside, name, col, 1f, 10f * _ts0, 1f);
+        else if (hot) _p.Text(new Vector2(nameAlign >= 1f ? mid.X + half.X : mid.X, mid.Y - half.Y - 9f * _ts0), name, col, 1f, 10f * _ts0, nameAlign);
         _hits.Add(new Hit(id, mid - half, mid + half, act ?? (() => { }), drag));
     }
 
@@ -626,104 +673,74 @@ internal sealed partial class Hud
     }
 
     /// <summary>
-    /// The three buttons at the bottom right of the navball, and the same scale and move buttons at the
-    /// bottom right of each of the four groups, in both styles. There are no keys (the owner's
-    /// choice, 2026-11-27: the game already uses them, Control and backslash opens its console).
+    /// The three buttons at the bottom right of the navball: rocket, airplane and settings (magenta: click for
+    /// the list of styles). There are no keys (the owner's choice, 2026-11-27: the game already uses them,
+    /// Control and backslash opens its console).
     ///
-    /// <para>Scale, blue: press and pull away from the panel to make it bigger. Move, yellow: press and pull
-    /// to move it. Pulling the navball's own move button while the navball is round the craft takes it off
-    /// the craft, which is the change to the panels style. Settings, magenta: click for the list of styles.</para>
+    /// <para>Scale and move were buttons here, and at the bottom right of every group, until 2026-12-06 (Rhen:
+    /// "remove all of the yellow move markers and add the scale marker and the transparency marker to the bars").
+    /// A panel is now moved by pulling its bar, and scaled and faded from the bar's own controls (HudChrome.cs).
+    /// Pulling the navball's bar while the navball is round the craft takes it off the craft, which is the
+    /// change to the panels style, as pulling its move button was.</para>
     /// </summary>
     private void Buttons()
     {
         _ts = _ts0;
-        // The owner's drawing is sized against the navball. Below a small navball the buttons stop shrinking.
-        // The row sits a little outside the corner of the navball's square, down and to the right (the owner
-        // asked for that after seeing it on the corner itself, where it crowded the end of the tank arcs).
-        float unit = MathF.Max(_rs, 135f * _ts);
-        // (moved out a second time when the two mode buttons joined the row: "we should move them down and to
-        // the right a bit to make space")
-        Vector2 corner = _c + new Vector2(_rs, _rs) + new Vector2(0.17f, 0.15f) * unit;
-        Button("btn:scale", GlyphScale, corner, unit, BtnBlue, "SCALE", null, d =>
-        {
-            // The corner the button sits on moves one pixel each way for each pixel of radius, so half of
-            // the pull along the diagonal keeps the button under the pointer.
-            float pull = (d.X + d.Y) * 0.5f;
-            if (Settings.Panels) Settings.NavRadius = Math.Clamp(Settings.NavRadius + pull / _ts, 60f, 360f);
-            else Settings.CraftScale += pull * Settings.CraftScale / MathF.Max(_rs, 1f);
-        });
-        Button("btn:move", GlyphMove, corner, unit, BtnYellow, "MOVE", null, d =>
-        {
-            if (!Settings.Panels)
-            {
-                // off the craft: it keeps the size it had there
-                Settings.NavRadius = Math.Clamp(_rs / _ts, 60f, 360f);
-                Settings.Panels = true;
-                _snapArmed = false;       // it has to leave the craft before it can snap back to it
-            }
-            Vector2 at = _c + d - _vpMin;
-            Settings.SetPlace("nav", new Vector2(at.X / _w, at.Y / _h));
-        });
         SnapBack();
-        // The two modes, left of the settings button; the one in force is lit in its colour, the other grey.
-        Button("btn:plane", GlyphPlane, corner, unit, Settings.Plane ? BtnPlane : Dim, "AIRPLANE", () =>
+        if (Open("nav"))
         {
-            Settings.Plane = true;
-            _v.SetNavBallFrame(VehicleReferenceFrame.EnuBody);       // a wing flies against the ground
-            Settings.Save();
-        }, null, Settings.Plane);
-        Button("btn:rocket", GlyphRocket, corner, unit, Settings.Plane ? Dim : BtnRocket, "ROCKET", () => { Settings.Plane = false; Settings.Save(); }, null, !Settings.Plane);
-        Button("btn:settings", GlyphSettings, corner, unit, BtnMagenta, "SETTINGS", () => { SettingsOpen = !SettingsOpen; if (SettingsOpen) MenuOpen = false; }, null, SettingsOpen);
-        // The four groups can be moved and scaled in both styles (the owner's request, 2026-11-27). The style
-        // only says where the navball is: round the craft, or a panel of its own.
-        void Group(string key, Vector2 anchor, Vector2 offset)
-        {
-            float gs = _ts * Settings.PanelScale(key);
-            Vector2 at = anchor + offset * gs;
-            Button("btn:scale:" + key, GlyphScale, at, 160f * gs, BtnBlue, "SCALE", null, d => Settings.SetPanelScale(key, Settings.PanelScale(key) + (d.X + d.Y) * 0.004f));
-            Button("btn:move:" + key, GlyphMove, at, 160f * gs, BtnYellow, "MOVE", null, d =>
+            // The owner's drawing is sized against the navball. Below a small navball the buttons stop shrinking.
+            // The row sits a little outside the corner of the navball's square, down and to the right (the owner
+            // asked for that after seeing it on the corner itself, where it crowded the end of the tank arcs).
+            float unit = MathF.Max(_rs, 135f * _ts);
+            Vector2 corner = _c + new Vector2(_rs, _rs) + new Vector2(0.17f, 0.15f) * unit;
+            // The two modes, left of the settings button; the one in force is lit in its colour, the other grey.
+            // Each has the square it always had in the owner's row; the pictures are the icon set's own since
+            // 2026-12-06 (Rhen: "the new icons you made for the rocket (stages icon, but not separated pieces) and
+            // the airplane look good, can we use them for the navball icons?").
+            const float Size = 0.0675f;       // the width of one picture in the owner's row, in his units
+            Vector2 Box(float left) => corner + new Vector2(left - 1f + Size * 0.5f, -Size * 0.5f) * unit;
+            IconButton("btn:plane", "fly", Box(0.6325f), Size * unit * 1.25f, Settings.Plane ? BtnPlane : Dim, "AIRPLANE", () =>
             {
-                Vector2 to = anchor + d - _vpMin;
-                Settings.SetPlace(key, new Vector2(to.X / _w, to.Y / _h));
-            });
+                Settings.Plane = true;
+                _v.SetNavBallFrame(VehicleReferenceFrame.EnuBody);       // a wing flies against the ground
+                Settings.Save();
+            }, Settings.Plane);
+            IconButton("btn:rocket", "rocket", Box(0.5325f), Size * unit * 1.25f, Settings.Plane ? Dim : BtnRocket, "ROCKET", () => { Settings.Plane = false; Settings.Save(); }, !Settings.Plane);
+            Button("btn:settings", GlyphSettings, corner, unit, BtnMagenta, "SETTINGS", () => { SettingsOpen = !SettingsOpen; if (SettingsOpen) MenuOpen = false; }, null, SettingsOpen);
         }
-        Group("tl", _aTL, new Vector2(260f, 36f));
-        Group("tr", _aTR, new Vector2(4f, 14f + 21f * Math.Max(1, _events.Count)));
-        Group("bl", _aBL, new Vector2(302f, 4f));
-        Group("br", _aBR, new Vector2(12f, 16f));
-        Group("orb", _aOrb, new Vector2(132f, 362f));
-        Group("top", _aTop, new Vector2(GlanceWidth * 0.5f - 2f, 58f));
-        // Fade grips for the black behind the top strip and the crew portraits, left of their group's move
-        // button (the owner, 2026-11-30: "a transparency slider like the navball UI").
-        {
-            float gs = _ts * Settings.PanelScale("top");
-            FadeGrip("btn:fade:top", _aTop + new Vector2(GlanceWidth * 0.5f - 2f, 58f) * gs + new Vector2(-0.2f, -0.034f) * 160f * gs,
-                Settings.TopBacking, v => Settings.TopBacking = v);
-        }
-        if (_crew.Count > 0 && _crewBox is { } cb)
-            FadeGrip("btn:fade:crew", new Vector2(cb.Max.X + 10f * _ts, cb.Min.Y + 8f * _ts), Settings.CrewBacking, v => Settings.CrewBacking = v);
-        if (_flyHeight > 0f) Group("fly", _aFly, new Vector2(FlyWidth, _flyHeight + 16f));
-
-        // A fourth control in the navball's row, left of the three, only while the navball is a panel (round
-        // the craft there is no disc): how dark the disc behind the navball is, from clear to solid. A small circle, filled from the bottom as far as the disc is dark; pull right
-        // or up for darker.
-        if (Settings.Panels)
-            FadeGrip("btn:fade", corner + new Vector2(-0.535f, -0.034f) * unit, Settings.NavBacking, v => Settings.NavBacking = v);
 
         // Reset, always in the screen's bottom right corner while the HUD is on (the owner, 2026-11-28: "a
         // reset UI button, lets put it on the bottom right and it's always there when the spatial UI is
-        // active"). One click puts every panel back in its own place and size and the navball back on the
-        // craft. It is added last, so it wins the click over anything dragged on top of it.
+        // active"). One click puts every panel back in its own place and size, opens any that was minimized or
+        // closed, and puts the navball back on the craft. It is added last, so it wins the click over anything
+        // dragged on top of it.
         // three times the size of the other small buttons (the owner, 2026-11-28: "make the reset UI button 3x bigger")
         Vector2 rc = _vpMax - new Vector2(10f, 8f) * _ts0;
-        Button("btn:reset", GlyphReset, rc, 600f * _ts0, BtnReset, "RESET UI", () =>
+        // Two clicks (2026-12-04): one click wiped every place and size with no way back, and the button is big and in a
+        // corner the pointer passes (Rhen: "some of the UI resets randomly"). The first click arms it for three seconds.
+        bool armed = _clock - _resetArmedAt < 3.0;
+        Button("btn:reset", GlyphReset, rc, 600f * _ts0, BtnReset, armed ? "CLICK AGAIN TO RESET EVERY PANEL" : "RESET UI", () =>
         {
+            if (_clock - _resetArmedAt >= 3.0) { _resetArmedAt = _clock; return; }
+            _resetArmedAt = -1e9;
             Settings.ResetPanels();
             Settings.Panels = false;
             _snapArmed = true;
             Settings.Save();
             Log.Info("from its button: reset every place and size, navball back on the craft");
-        }, null, false, 1f, 3f * _ts0);
+        }, null, armed, 1f, 3f * _ts0);
+    }
+
+    /// <summary>One of the navball's two mode buttons: an icon from the shared set, with the dark edge the HUD's lines have, since it stands over the open view.</summary>
+    private void IconButton(string id, string icon, Vector2 centre, float size, Rgb col, string name, Action act, bool lit)
+    {
+        // never a smaller target than a fingertip of pointer, however small the picture is drawn
+        Vector2 half = Vector2.Max(new Vector2(size * 0.5f + 2f * _ts0), new Vector2(8f, 8f) * _ts0);
+        bool hot = MathF.Abs(_mouse.X - centre.X) <= half.X && MathF.Abs(_mouse.Y - centre.Y) <= half.Y;
+        Chrome.Icon(_p, icon, centre, size, col, hot || lit ? 1f : 0.75f, 0f, true, true);
+        if (hot) _p.Text(new Vector2(centre.X, centre.Y - half.Y - 9f * _ts0), name, col, 1f, 10f * _ts0, 0.5f);
+        _hits.Add(new Hit(id, centre - half, centre + half, act));
     }
 
     /// <summary>
@@ -755,6 +772,8 @@ internal sealed partial class Hud
         Guard("interact", Interact);
     }
 
+    private static readonly string[] ZoneKeys = { "tl", "tr", "bl", "br", "orb", "fly" };
+
     private string ZoneAt(Vector2 m)
     {
         if (m.X < _vpMin.X || m.Y < _vpMin.Y || m.X > _vpMax.X || m.Y > _vpMax.Y) return "";
@@ -763,12 +782,18 @@ internal sealed partial class Hud
             float s = _ts * Settings.PanelScale(key);
             return m.X >= a.X + x0 * s && m.X <= a.X + x1 * s && m.Y >= a.Y + y0 * s && m.Y <= a.Y + y1 * s;
         }
-        if (In(_aTL, "tl", -22, -28, 360, 60)) return "tl";
-        if (In(_aTR, "tr", -390, -28, 22, 120)) return "tr";
-        if (In(_aBL, "bl", -22, _crew.Count > 0 ? -200 : -84, 480, 22)) return "bl";
-        if (In(_aBR, "br", -380, -175, 22, 22)) return "br";       // up over the stage details
-        if (In(_aOrb, "orb", -8, -14, 144, 368)) return "orb";
+        // First what each panel really covered last frame, bar and black together. Then the wider areas round each
+        // anchor, which keep a group's names showing while the pointer is on words that reach past its black (the
+        // crew's details). A panel that is minimized or closed has no area.
+        foreach (string key in ZoneKeys)
+            if (_frames.TryGetValue(key, out var f) && m.X >= f.Min.X - 4f && m.X <= f.Max.X + 4f && m.Y >= f.Min.Y - 4f && m.Y <= f.Max.Y + 4f) return key;
+        if (Open("tl") && In(_aTL, "tl", -22, -28, 330, 20)) return "tl";
+        if (Open("tr") && In(_aTR, "tr", -390, -28, 22, 120)) return "tr";
+        if (Open("bl") && In(_aBL, "bl", -22, -110, _crew.Count > 0 ? 520 : 330, 22)) return "bl";       // (expanded, its frame above covers the rest)
+        if (Open("br") && In(_aBR, "br", -380, Settings.StagesOpen ? -175 : -40, 22, 22)) return "br";       // up over the stage details
+        if (Open("orb") && In(_aOrb, "orb", -8, -14, 144, 368)) return "orb";
         if (_flyHeight > 0f && In(_aFly, "fly", -8, -16, FlyWidth + 8f, _flyHeight + 22f)) return "fly";
+        if (!Open("nav")) return "";
         Vector2 d = m - _c;
         if (d.Length() > _rs * 2.4f) return "";
         if (d.X < -_rs * 0.85f) return "left";
@@ -809,9 +834,11 @@ internal sealed partial class Hud
     /// </summary>
     private void OrbitPanel()
     {
+        if (!Shown("orb")) return;
         _ts = _ts0 * Settings.PanelScale("orb");
+        Plate("orb");
         try { OrbitPanelBody(); }
-        finally { _ts = _ts0; }
+        finally { PlateEnd(); _ts = _ts0; }
     }
 
     private void OrbitPanelBody()
@@ -1216,12 +1243,15 @@ internal sealed partial class Hud
     }
 
     // ---------- the disc behind the navball when it is off the craft ----------
-    // The owner's colours (2026-11-27): the ground green, the sky cyan "that turns to black".
-    private static readonly Rgb BackGround = new(0x3a, 0xa3, 0x55), BackSky = new(0x3c, 0xc8, 0xe6), BackSpace = new(0x04, 0x06, 0x0a);
+    // The owner's colours (2026-11-27): the ground green, the sky cyan "that turns to black". The black went on 2026-12-05.
+    private static readonly Rgb BackGround = new(0x3a, 0xa3, 0x55), BackSky = new(0x3c, 0xc8, 0xe6),
+        BackSpace = new(0x04, 0x06, 0x0a);         // only the top strip's height tape still fades to it (HudGlance.cs)
 
     /// <summary>
     /// The backing of the navball panel, coloured like a classic navball. The sky is cyan at the ground and
-    /// fades to black by the top of the atmosphere (black at once round a body with none). The ground is
+    /// fades out by the top of the atmosphere (nothing at all round a body with none). It faded to black until
+    /// 2026-12-05, when Rhen asked: "can you remove the black background from anywhere it exists on the
+    /// navball?" So there is no dark disc any more, in space or where the craft has no body. The ground is
     /// green, and it is the body itself as the craft sees it: the part of the ball within the body's
     /// apparent radius of straight down, asin(R / distance). On the ground that is half the ball, with its
     /// edge on the horizon; the higher the craft, the smaller the green patch, as the owner asked ("the
@@ -1236,19 +1266,24 @@ internal sealed partial class Hud
     /// each stretch, taken over all chords, are the region's outline. It is a crescent when the body is
     /// mostly behind the ball, so it is filled as one shape that need not be convex.</para>
     /// </summary>
+    /// <remarks>
+    /// Not called since 2026-12-06: Rhen asked for a thin belt for the sky and one for the ground "instead of covering
+    /// the entire sphere" (<see cref="Belts"/>). Kept, as the green patch the size of the body was his own idea and
+    /// the way it is worked out took some finding.
+    /// </remarks>
     private void Backing()
     {
         float alpha = Settings.NavBacking, rr = _rs * 1.02f;
         if (alpha <= 0.01f) return;
-        if (_v.Parent is not { } body) { _p.Disc(_c, rr, Pen.Shadow, alpha); return; }
+        if (_v.Parent is not { } body) return;
         double3 pos = _v.Orbit.StateVectors.PositionCci;
         double dist = pos.Length(), radius = body.MeanRadius;
-        if (!(dist > 1.0) || !(radius > 1.0)) { _p.Disc(_c, rr, Pen.Shadow, alpha); return; }
+        if (!(dist > 1.0) || !(radius > 1.0)) return;
 
         double top = body.GetPhysicalAtmosphere()?.Height ?? 0.0;
         double thin = top > 1.0 ? Math.Clamp((dist - radius) / top, 0.0, 1.0) : 1.0;
         thin = thin * thin * (3.0 - 2.0 * thin);
-        _p.Disc(_c, rr, Mix(BackSky, BackSpace, (float)thin), alpha);
+        if (thin < 0.99) _p.Disc(_c, rr, BackSky, alpha * (float)(1.0 - thin));
 
         double3 down = (-pos / dist).Transform(body.GetCci2Cce());
         double sinCap = Math.Clamp(radius / dist, 0.0, 1.0), cosCap = Math.Sqrt(1.0 - sinCap * sinCap);
@@ -1344,27 +1379,8 @@ internal sealed partial class Hud
                 if (!Hidden(q, d)) _p.Text(q, a.ToString("000", CultureInfo.InvariantCulture), Dim, Fade(d, 0.25f), 9.5f * _ts, 0.5f);
             }
 
-        // a lattice of angle points in place of grid lines: a small cross every 30 degrees, a dot every 10
-        for (int lat = -80; lat <= 80; lat += 10)
-        {
-            if (lat == 0) continue;
-            Rgb col = lat > 0 ? Sky : Ground;
-            int step = Math.Abs(lat) >= 60 ? 30 : 10;
-            double k = 0.8 / Math.Cos(lat * DegD);
-            for (int a = 0; a < 360; a += step)
-            {
-                if (lat % 30 == 0 && a % 30 == 0)
-                {
-                    Seg(Nav(a, lat - 0.8), Nav(a, lat + 0.8), col, 0.75f, 0.15f);
-                    Seg(Nav(a - k, lat), Nav(a + k, lat), col, 0.75f, 0.15f);
-                    continue;
-                }
-                Vector2 q = Pt(Nav(a, lat), out float d);
-                if (Hidden(q, d)) continue;
-                _p.RectFilled(q - new Vector2(1.5f, 1.5f), q + new Vector2(1.5f, 1.5f), Pen.Shadow, 0.35f * Fade(d, 0.15f));
-                _p.RectFilled(q - new Vector2(0.8f, 0.8f), q + new Vector2(0.8f, 0.8f), col, 0.7f * Fade(d, 0.15f));
-            }
-        }
+        // No lattice of dots and crosses over the sphere since 2026-12-06 (Rhen: "lets remove the white dots/crosses
+        // that cover the entire sphere surface"). The sky and the ground are two thin belts along the horizon (Belts).
 
         _bank = double.NaN;
         if (Settings.Plane)
@@ -1420,7 +1436,8 @@ internal sealed partial class Hud
             }
         }
 
-        // altitude: a dashed line straight down, with the number at its end
+        // straight down: a dashed line. It carried the altitude at its end until 2026-12-05, when Rhen had the speed
+        // and the height taken off the navball ("lets just leave it to the top bar to display that", HudGlance.cs).
         if (_v.Parent is { } parent)
         {
             double3 down = (-_v.Orbit.StateVectors.PositionCci).Transform(parent.GetCci2Cce());
@@ -1429,12 +1446,33 @@ internal sealed partial class Hud
                 down = down.Normalized();
                 Vector2 q = Pt(down, out float d);
                 DashOut(_c, q, Ink, 0.7f * Fade(d, 0.35f), 2f, 4f, d > 0f);
-                Vector2 at = Pt(down, out _, 0.84f) + new Vector2(9f * _ts, 0f);
-                var lines = new List<(string, Rgb, float)>();
-                if (Near(at)) lines.Add(("ALT", Dim, 10.5f));
-                lines.Add((Dist(nb.Altitude), Ink, 12f));
-                if (!Hidden(q, d)) _late.Add((at, Fade(d, 0.75f), 0f, lines.ToArray()));
             }
+        }
+
+        // What ProcAeroParts' heading hold is asked for (its HEADING mode): a diamond at the heading and climb wanted.
+        // The hold's keys turn those two numbers and not the craft, and nothing on the ball moved with them (Rhen,
+        // 2026-12-04: "for heading the pitch adjustment isn't intuitive as to what it's doing"). Now the keys move the
+        // diamond and the craft's path, the flight path mark, follows it there.
+        if (surface && HoldWanted(out double wantHeading, out double wantClimb))
+        {
+            // Drawn at full strength wherever it is on the ball, over the craft too, in a colour nothing else on
+            // the ball has, and with its numbers always beside it. The first mark was an 8 px outline in the
+            // markers' yellow that faded to 15% on the ball's far side and hid behind the craft. In a chase view
+            // the far side is where the nose points, so the mark was there and could not be seen (Rhen,
+            // 2026-12-04: "can you add a navball indicator with where the heading is supposed to be?").
+            Vector2 q = Pt(Nav(wantHeading - 90.0, wantClimb), out _);      // the ball's forward axis is east: north is 270
+            float k = 13f * _ts;
+            Span<Vector2> diamond = stackalloc Vector2[] { q + new Vector2(0f, -k), q + new Vector2(k, 0f), q + new Vector2(0f, k), q + new Vector2(-k, 0f), q + new Vector2(0f, -k) };
+            _p.Fill(diamond[..4], HoldPink, 0.28f);
+            _p.Poly(diamond, HoldPink, 1f, 2.5f);
+            _p.Line(q + new Vector2(k, 0f), q + new Vector2(2.1f * k, 0f), HoldPink, 1f, 2.5f);
+            _p.Line(q + new Vector2(-k, 0f), q + new Vector2(-2.1f * k, 0f), HoldPink, 1f, 2.5f);
+            _p.Disc(q, 2.2f * _ts, HoldPink, 1f);
+            _late.Add((q + new Vector2(0f, k + 12f * _ts), 1f, 0.5f, new[]
+            {
+                ("HOLD", HoldPink, 10f),
+                (string.Create(CultureInfo.InvariantCulture, $"{wantHeading:000}  CLIMB {wantClimb:+0;-0;0}"), HoldPink, 12f),
+            }));
         }
 
         // the markers. A click on one asks the autopilot to hold it, exactly as the stock button would.
@@ -1444,7 +1482,7 @@ internal sealed partial class Hud
         {
             Enum? fwd = surface ? FlightComputerAttitudeTrackTarget.Forward : dock ? null : FlightComputerAttitudeTrackTarget.Prograde;
             Enum? back = surface ? FlightComputerAttitudeTrackTarget.Backward : dock ? FlightComputerAttitudeTrackTarget.Antivel : FlightComputerAttitudeTrackTarget.Retrograde;
-            _marks.Add(new Mark("pro", H(md.VelocityDirHelm), Pro, surface ? "FWD" : dock ? "REL VEL" : "PROGDE", fwd, Speed(nb.Speed), null));
+            _marks.Add(new Mark("pro", H(md.VelocityDirHelm), Pro, surface ? "FWD" : dock ? "REL VEL" : "PROGDE", fwd, dock ? Speed(nb.Speed) : null, null));
             _marks.Add(new Mark("ret", H(-md.VelocityDirHelm), Pro, surface ? "BACK" : dock ? "ANTIVEL" : "RETRO", back, null, null));
         }
         if (md.NormalValid)
@@ -1476,7 +1514,8 @@ internal sealed partial class Hud
             if (path >= 0)
             {
                 double aoa = Math.Acos(Math.Clamp(double3.Dot(_marks[path].Dir.Normalized(), nose), -1.0, 1.0)) / DegD;
-                _marks[path] = _marks[path] with { Name = "FLIGHT PATH", L2 = "AOA " + aoa.ToString("F1", CultureInfo.InvariantCulture) };
+                // (no speed under it: the speed is on the glance strip)
+                _marks[path] = _marks[path] with { Name = "FLIGHT PATH", L1 = null, L2 = "AOA " + aoa.ToString("F1", CultureInfo.InvariantCulture) };
             }
         }
         Mark? held = null;
@@ -1620,7 +1659,11 @@ internal sealed partial class Hud
                 lines.Add((string.Create(CultureInfo.InvariantCulture, $"ROLL {nb.AttitudeAngles.X}"), Dim, 10.5f));
                 lines.Add((string.Create(CultureInfo.InvariantCulture, $"RATE  P {rates.Y:+0.0;-0.0;0.0}  Y {rates.Z:+0.0;-0.0;0.0}  R {rates.X:+0.0;-0.0;0.0}  PER S"), Dim, 10f));
             }
-            _late.Add((q + new Vector2(-half * 1.4f - 4f * _ts, -(10f + (lines.Count - 1) * 13f) * _ts), a, 1f, lines.ToArray()));
+            // Off the craft in airplane mode the nose is always the ball's middle, and these numbers beside it ran into the
+            // speed at the ball's left side (Rhen, 2026-12-04: "there's overlapping text"). There they stand at the top
+            // of the ball, under the bank scale.
+            if (Settings.Plane && !_attached) _late.Add((_c + new Vector2(0f, -_rs * 0.66f), a, 0.5f, lines.ToArray()));
+            else _late.Add((q + new Vector2(-half * 1.4f - 4f * _ts, -(10f + (lines.Count - 1) * 13f) * _ts), a, 1f, lines.ToArray()));
         }
     }
 
@@ -1792,7 +1835,8 @@ internal sealed partial class Hud
 
         float ra = rr + 25f * _ts, size = 11f * _ts;
         VehicleReferenceFrame active = _v.NavBallData.Frame;
-        if (Show("top"))
+        // The six names, and the navball's bar on top of them, show while the pointer is on the navball (NavHot).
+        if (_navHot)
         {
             float ga = MathF.Max(3f * Deg, 11f * _ts / ra), total = -ga;
             foreach (var m in Frames) total += _p.BentSpan(m.Short, ra, size) + ga;
@@ -1801,6 +1845,7 @@ internal sealed partial class Hud
                 float wTotal = -12f * _ts;
                 foreach (var m in Frames) wTotal += _p.TextWidth(m.Short, size) + 12f * _ts;
                 float x = _c.X - wTotal / 2f, y = _c.Y - rr - 32f * _ts;
+                NavBarStraight(x, x + wTotal, y);       // before the names, so a name wins the click where the two meet
                 foreach (var m in Frames)
                 {
                     bool on = m.Frame == active, off = (m.Frame == VehicleReferenceFrame.Dock && _v.Target is null) || (m.Frame == VehicleReferenceFrame.BurnBody && _v.FlightComputer.Burn is null);
@@ -1813,6 +1858,7 @@ internal sealed partial class Hud
                 return;
             }
             float a = c0 - total / 2f;
+            NavBarBent(ra);
             foreach (var m in Frames)
             {
                 float span = _p.BentSpan(m.Short, ra, size);
@@ -1931,7 +1977,7 @@ internal sealed partial class Hud
     {
         // each group is drawn at its own size (the panels layout's size grips); everything else at the common one
         try { CornersBody(); }
-        finally { _ts = _ts0; }
+        finally { PlateEnd(); _ts = _ts0; }
     }
 
     private void CornersBody()
@@ -1940,19 +1986,25 @@ internal sealed partial class Hud
         double now = Universe.GetElapsedSeconds();
 
         _ts = _ts0 * Settings.PanelScale("tl"); lh = 21f * _ts;
-        // top left: game time on one line, then a clock and the warp multiplier
+        // The game's crew clock (Alerts.DrawCrew) is this panel's alert line: it follows the warp on the same row. It
+        // is not drawn while the panel is minimized or closed; its level then colors the panel's icon.
+        Alerts.CrewHidden = !Open("tl");
+        if (Shown("tl"))
         {
+            Plate("tl");
+            // One row (Rhen, 2026-12-06: "for the time menu lets also make that much much shorter and default on the top
+            // left"): the game time, a clock with the warp multiplier, a divider, the crew's alert line. Nothing is
+            // added under the pointer, so nothing on the row moves.
             // Universe time, or the time since this craft's launch (the stock UT/MET button, the same switch:
             // Program.DisplayGameTime). A click on the time switches between them. Mission time reads "T+".
             bool met = !Program.DisplayGameTime;
             UniverseTime t = met ? Universe.GetElapsedTime() - _v.LaunchGameTime : Universe.GetElapsedTime();
             string ut = string.Create(CultureInfo.InvariantCulture, $"{(met ? "T+ " : "")}Y{(int)t.Years} D{(int)t.Days % 365:000} {(int)t.Hours % 24:00}:{(int)t.Minutes % 60:00}:{(int)t.Seconds() % 60:00}");
-            Vector2 at = _aTL + new Vector2(g, 0f);
-            float x = at.X;
-            if (Show("tl")) x += _p.Text(at, met ? "MET" : "UT", Dim, 1f, 10.5f * _ts) + 6f * _ts;
-            x += _p.Text(new Vector2(x, at.Y), ut, Show("tl") ? Ink : Dim, 1f, 12f * _ts);
-            _hits.Add(new Hit("time:mode", at - new Vector2(4f, 10f * _ts), new Vector2(x + 4f, at.Y + 10f * _ts), () => Program.DisplayGameTime = !Program.DisplayGameTime));
-            if (Show("tl")) _p.Text(new Vector2(at.X, at.Y + 17f * _ts), met ? "CLICK FOR UNIVERSE TIME" : "CLICK FOR MISSION TIME", Dim, 0.8f, 9f * _ts);
+            Vector2 at = _aTL;
+            float x = at.X + _p.Text(at, ut, Ink, 1f, 12f * _ts);
+            Vector2 tMin = at - new Vector2(4f, 10f * _ts), tMax = new(x + 4f, at.Y + 10f * _ts);
+            _hits.Add(new Hit("time:mode", tMin, tMax, () => Program.DisplayGameTime = !Program.DisplayGameTime));
+            if (_mouse.X >= tMin.X && _mouse.X <= tMax.X && _mouse.Y >= tMin.Y && _mouse.Y <= tMax.Y) _tip = met ? "CLICK FOR UNIVERSE TIME" : "CLICK FOR MISSION TIME";
             x += 17f * _ts;
             double speed = Universe.GetSimulationSpeed();
             bool fast = speed > 1.0001 || speed < 0.9999;
@@ -1962,15 +2014,25 @@ internal sealed partial class Hud
             _p.Line(cc, cc + new Vector2(0, -wr * 0.62f), fast ? Ink : Dim, fast ? 1f : 0.7f);
             _p.Line(cc, cc + new Vector2(wr * 0.5f, wr * 0.3f), fast ? Ink : Dim, fast ? 1f : 0.7f);
             string mult = speed >= 10 ? speed.ToString("N0", CultureInfo.InvariantCulture) + "x" : speed.ToString("0.##", CultureInfo.InvariantCulture) + "x";
-            float ww = _p.Text(cc + new Vector2(wr + 5f * _ts, 0), mult, fast ? Ink : Dim, 1f, 12f * _ts);
-            if (Show("tl")) _p.Text(cc + new Vector2(wr + 12f * _ts + ww, 0), "TIME WARP", Dim, 1f, 10.5f * _ts);
+            x = cc.X + wr + 5f * _ts;
+            x += _p.Text(new Vector2(x, at.Y), mult, fast ? Ink : Dim, 1f, 12f * _ts) + 12f * _ts;
+            // the divider, only while the crew clock has a line to show after it (its box of the frame before)
+            if (Alerts.CrewBox is not null) _p.Line(new Vector2(x, at.Y - 9f * _ts), new Vector2(x, at.Y + 9f * _ts), Ink, 0.25f);
+            Alerts.CrewAt = new Vector2(x + 21f * _ts, at.Y);
+            Alerts.CrewScale = _ts;
         }
 
         _ts = _ts0 * Settings.PanelScale("tr"); lh = 21f * _ts;
         // top right: the coming events, in time order. The triangle (or WARP) warps to that moment.
+        if (Shown("tr"))
         {
+            Plate("tr");
+            // Nothing here moves when the pointer comes onto the group. It used to gain a NEXT heading, which pushed the
+            // rows down onto the group's buttons, and a WARP button in the triangle's place, which pushed each row to the
+            // left (Rhen, 2026-12-04: "when mousing over it there's a lot of overlapping parts"). The heading is there
+            // only with names always shown, and then always, with a line of its own (EventRows).
             float xr = _aTR.X - g, y = _aTR.Y;
-            bool named = Show("tr");
+            bool named = Settings.NamesShown || ForceNames;
             if (named && _events.Count > 0) { _p.Text(new Vector2(xr, y), "NEXT", Dim, 1f, 10.5f * _ts, 1f); y += lh; }
             foreach (Event e in _events)
             {
@@ -1999,76 +2061,94 @@ internal sealed partial class Hud
         }
 
         _ts = _ts0 * Settings.PanelScale("bl"); lh = 21f * _ts;
-        // Bottom left, upper row: the g-load on a bar, with every limit the game has marked on it.
-        // Now: the flight computer's measured acceleration. The marks: 1 g for scale; the throttle limiter,
-        // which holds an automatic burn to nine tenths of the structural limit (FlightComputer.SolveGLoadThrottleCap);
-        // the structural limit itself, past which the craft breaks up (VehicleStructuralLimits, 5 to 50 g by
-        // size); and a caret at the peak the structure has just carried. The game has no separate limit for the crew.
+        // Bottom left, the crew panel: two meters, one above the other, and the face cameras right of them (CrewBody).
+        // Rhen, 2026-12-06: "for the crew tab lets make it much shorter by moving the cat preview camera to the right
+        // of the status bar", and "can we make the radiation and g meter follow the same pattern as the g meter? that
+        // is mSv/h is the headline number but also a bar that shows details about exposure on the scale just like the
+        // g meter scale graphic". So each meter is a headline number with its unit, then a bar with its limits marked
+        // and numbered under it. The limits' names show over the marks while the panel is expanded (the triangle after
+        // its title: Rhen, 2026-12-06, "the crew UI needs a dropdown"). Until then they showed under the pointer.
+        if (Shown("bl"))
         {
-            double gNow = _v.FlightComputer.TotalAcceleration / 9.80665;
-            StructuralLoad load = _v.StructuralLoad;
-            double max = load.MaxGLoad > 0.0 ? load.MaxGLoad : _v.FlightComputer.MaxGLoad;
-            if (max > 0.0 && double.IsFinite(gNow))
+            Plate("bl");
+            bool named = Settings.CrewOpen || ForceNames;      // (ForceNames: the test scenario's pictures show everything)
+            float x0 = _aBL.X, bx = x0 + MeterX * _ts, len = MeterLen * _ts;
+            void Mark(float x, float y, Rgb c, float tall, string num, string name, float nameShift = 0f)
             {
-                bool named = Show("bl");
-                double limiter = 0.9 * max, peak = load.PeakGLoad, top = max * 1.08;
-                Rgb col = gNow >= max * 0.97 ? Warn : gNow >= limiter ? Nose : Ink;
-                float y = _aBL.Y - 38f * _ts, x0 = _aBL.X + g, len = 190f * _ts;
-                float wn = _p.Text(new Vector2(x0, y), gNow.ToString(gNow < 10 ? "F1" : "F0", CultureInfo.InvariantCulture), col, 1f, 12f * _ts);
-                _p.Text(new Vector2(x0 + wn + 4f * _ts, y), "g", Dim, 1f, 10.5f * _ts);
-                float bx = x0 + 58f * _ts;
-                float X(double v) => bx + (float)Math.Clamp(v / top, 0.0, 1.0) * len;
-                _p.Line(new Vector2(bx, y), new Vector2(bx + len, y), Dim, 0.6f);
-                if (gNow > 0.01) _p.Line(new Vector2(bx, y), new Vector2(X(gNow), y), col, 1f, 2.2f);
-                _p.Line(new Vector2(bx, y - 4f * _ts), new Vector2(bx, y + 4f * _ts), Dim, 0.8f);
-                void Mark(double v, Rgb c, float tall, string num, string name, float nameShift = 0f)
-                {
-                    float x = X(v);
-                    _p.Line(new Vector2(x, y - tall * _ts), new Vector2(x, y + tall * _ts), c, 1f, 1.2f);
-                    _p.Text(new Vector2(x, y + (tall + 8f) * _ts), num, c, 1f, 9.5f * _ts, 0.5f);
-                    if (named) _p.Text(new Vector2(x + nameShift * 3f * _ts, y - (tall + 9f) * _ts), name, c, 1f, 9.5f * _ts, 0.5f - nameShift * 0.5f);
-                }
-                Mark(1.0, Dim, 3f, "1", "");
-                Mark(limiter, Nose, 5f, limiter.ToString("F0", CultureInfo.InvariantCulture), "LIMITER", -1f);
-                Mark(max, Warn, 6f, max.ToString("F0", CultureInfo.InvariantCulture), "MAX", 1f);
-                if (peak > 0.05 && double.IsFinite(peak))
-                {
-                    float px = X(peak);
-                    _p.Triangle(new Vector2(px, y - 3f * _ts), new Vector2(px - 3.5f * _ts, y - 9f * _ts), new Vector2(px + 3.5f * _ts, y - 9f * _ts), Ink, 0.9f, true);
-                    if (named) _p.Text(new Vector2(bx + len + 10f * _ts, y), "PEAK " + peak.ToString("F1", CultureInfo.InvariantCulture), Dim, 1f, 10.5f * _ts);
-                }
+                _p.Line(new Vector2(x, y - tall * _ts), new Vector2(x, y + tall * _ts), c, 1f, 1.2f);
+                _p.Text(new Vector2(x, y + (tall + 8f) * _ts), num, c, 1f, 9.5f * _ts, 0.5f);
+                if (named && name.Length > 0) _p.Text(new Vector2(x + nameShift * 3f * _ts, y - (tall + 9f) * _ts), name, c, 1f, 9.5f * _ts, 0.5f - nameShift * 0.5f);
             }
-        }
+            void Caret(float x, float y) => _p.Triangle(new Vector2(x, y - 3f * _ts), new Vector2(x - 3.5f * _ts, y - 9f * _ts), new Vector2(x + 3.5f * _ts, y - 9f * _ts), Ink, 0.9f, true);
 
-        // bottom left: radiation, as a trefoil and the dose, coloured by how bad it is
-        if (double.IsFinite(_doseMsvH))
-        {
-            int lvl = _doseMsvH < 0.1 ? 0 : _doseMsvH < 1 ? 1 : _doseMsvH < 10 ? 2 : 3;
-            Rgb col = lvl switch { 0 => Dim, 1 => Charge, 2 => Nose, _ => Warn };
-            float tr = 6f * _ts;
-            Vector2 c = new(_aBL.X + g + tr, _aBL.Y - tr);
-            _p.Disc(c, tr * 0.22f, col, 1f);
-            for (int i = 0; i < 3; i++)
+            // The g-load. Now: the flight computer's measured acceleration. The marks: 1 g for scale; the throttle
+            // limiter, which holds an automatic burn to nine tenths of the structural limit
+            // (FlightComputer.SolveGLoadThrottleCap); the structural limit itself, past which the craft breaks up
+            // (VehicleStructuralLimits, 5 to 50 g by size); and a caret at the peak the structure has just carried.
+            // The game has no separate limit for the crew.
             {
-                // three blades: one straight down, the others up to either side
-                float a0 = (60f + i * 120f) * Deg;
-                for (float r = tr * 0.42f; r <= tr; r += 1f) _p.Arc(c, r, a0, a0 + 60f * Deg, col, 1f, 1.4f);
+                double gNow = _v.FlightComputer.TotalAcceleration / 9.80665;
+                StructuralLoad load = _v.StructuralLoad;
+                double max = load.MaxGLoad > 0.0 ? load.MaxGLoad : _v.FlightComputer.MaxGLoad;
+                if (max > 0.0 && double.IsFinite(gNow))
+                {
+                    double limiter = 0.9 * max, peak = load.PeakGLoad, top = max * 1.08;
+                    Rgb col = gNow >= max * 0.97 ? Warn : gNow >= limiter ? Nose : Ink;
+                    float y = _aBL.Y - MeterGY * _ts;
+                    float wn = _p.Text(new Vector2(x0, y), gNow.ToString(gNow < 10 ? "F1" : "F0", CultureInfo.InvariantCulture), col, 1f, 12f * _ts);
+                    _p.Text(new Vector2(x0 + wn + 4f * _ts, y), "g", Dim, 1f, 10.5f * _ts);
+                    float X(double v) => bx + (float)Math.Clamp(v / top, 0.0, 1.0) * len;
+                    _p.Line(new Vector2(bx, y), new Vector2(bx + len, y), Dim, 0.6f);
+                    if (gNow > 0.01) _p.Line(new Vector2(bx, y), new Vector2(X(gNow), y), col, 1f, 2.2f);
+                    _p.Line(new Vector2(bx, y - 4f * _ts), new Vector2(bx, y + 4f * _ts), Dim, 0.8f);
+                    Mark(X(1.0), y, Dim, 3f, "1", "");
+                    Mark(X(limiter), y, Nose, 5f, limiter.ToString("F0", CultureInfo.InvariantCulture), "LIMITER", -1f);
+                    Mark(X(max), y, Warn, 6f, max.ToString("F0", CultureInfo.InvariantCulture), "MAX", 1f);
+                    if (peak > 0.05 && double.IsFinite(peak))
+                    {
+                        Caret(X(peak), y);
+                        if (named) _p.Text(new Vector2(x0, y + 16f * _ts), "PEAK " + peak.ToString("F1", CultureInfo.InvariantCulture), Dim, 1f, 9.5f * _ts);
+                    }
+                }
             }
-            string dose = (_doseMsvH < 1 ? _doseMsvH.ToString("F2", CultureInfo.InvariantCulture) : _doseMsvH < 10 ? _doseMsvH.ToString("F1", CultureInfo.InvariantCulture) : _doseMsvH.ToString("F0", CultureInfo.InvariantCulture)) + " mSv/h";
-            float dw = _p.Text(c + new Vector2(tr + 6f * _ts, 0), dose, col, 1f, 12f * _ts);
-            if (Show("bl"))
+
+            // Radiation, the same way. Now: the dose rate at the craft. The bar is a scale of tens, 0.01 to 100 mSv/h,
+            // as the rate runs over four of them. The marks are where the level changes: 0.1 raised, 1 high, 10 severe
+            // (the levels the trefoil's color used to show). The caret is the average over one orbit, the stock
+            // Radiation panel's second number.
+            if (double.IsFinite(_doseMsvH))
             {
-                float lw = _p.Text(c + new Vector2(tr + 13f * _ts + dw, 0), "RADIATION " + (lvl switch { 0 => "NORMAL", 1 => "RAISED", 2 => "HIGH", _ => "SEVERE" }), col, 1f, 10.5f * _ts);
-                if (double.IsFinite(_orbitDoseMsvH))
-                    _p.Text(c + new Vector2(tr + 27f * _ts + dw + lw, 0), "ORBIT AVERAGE " + DoseRateText(_orbitDoseMsvH), Dim, 1f, 10.5f * _ts);
+                int lvl = _doseMsvH < 0.1 ? 0 : _doseMsvH < 1 ? 1 : _doseMsvH < 10 ? 2 : 3;
+                Rgb col = lvl switch { 0 => Ink, 1 => Charge, 2 => Nose, _ => Warn };
+                float y = _aBL.Y - MeterRadY * _ts;
+                string dose = _doseMsvH < 1 ? _doseMsvH.ToString("F2", CultureInfo.InvariantCulture) : _doseMsvH < 10 ? _doseMsvH.ToString("F1", CultureInfo.InvariantCulture) : _doseMsvH.ToString("F0", CultureInfo.InvariantCulture);
+                float wn = _p.Text(new Vector2(x0, y), dose, col, 1f, 12f * _ts);
+                _p.Text(new Vector2(x0 + wn + 4f * _ts, y), "mSv/h", Dim, 1f, 10.5f * _ts);
+                float X(double v) => bx + (float)Math.Clamp((Math.Log10(Math.Max(v, 1e-6)) + 2.0) / 4.0, 0.0, 1.0) * len;
+                _p.Line(new Vector2(bx, y), new Vector2(bx + len, y), Dim, 0.6f);
+                if (_doseMsvH > 0.01) _p.Line(new Vector2(bx, y), new Vector2(X(_doseMsvH), y), col, 1f, 2.2f);
+                _p.Line(new Vector2(bx, y - 4f * _ts), new Vector2(bx, y + 4f * _ts), Dim, 0.8f);
+                Mark(X(0.1), y, Charge, 5f, "0.1", "RAISED");
+                Mark(X(1.0), y, Nose, 5f, "1", "HIGH");
+                Mark(X(10.0), y, Warn, 6f, "10", "SEVERE");
+                if (double.IsFinite(_orbitDoseMsvH) && _orbitDoseMsvH > 0.0)
+                {
+                    Caret(X(_orbitDoseMsvH), y);
+                    if (named) _p.Text(new Vector2(x0, y + 16f * _ts), "ORBIT AVG " + DoseRateText(_orbitDoseMsvH), Dim, 1f, 9.5f * _ts);
+                }
             }
         }
 
         _ts = _ts0 * Settings.PanelScale("br"); lh = 21f * _ts;
-        // bottom right: the stages as a strip of KSA's own symbols. The next one is white and bracketed.
-        if (_stages.Count > 0)
+        // Bottom right: the stages as a strip of KSA's own symbols. The next one is white and bracketed. The strip is
+        // all there is while the panel is collapsed. Expanded (the triangle after its title: Rhen, 2026-12-06, "for the
+        // debris and the stages markers lets make them expandable menus with an up pointing triangle to collapse and a
+        // down triangle to expand"), it also has each stage's number, SEQUENCE and STAGE, and the figures of the stage
+        // under the pointer or else the next (StageDetail). Until then those showed under the pointer.
+        if (Shown("br") && _stages.Count > 0)
         {
-            bool named = Show("br");
+            Plate("br");
+            bool named = Settings.StagesOpen || ForceNames;      // (ForceNames: the test scenario's pictures show everything)
             float ic = 17f * _ts, ig = 2f * _ts, gg = 15f * _ts, width = MathF.Min(260f * _ts, _w * 0.3f);
             float xr = _aBR.X - g, x0 = xr - width, yb = _aBR.Y - ic / 2f - 1f;
             float Wd(Stage s) => Math.Max(1, s.Icons.Count) * ic + (Math.Max(1, s.Icons.Count) - 1) * ig;
@@ -2126,8 +2206,9 @@ internal sealed partial class Hud
     }
 
     /// <summary>
-    /// Under the pointer only (the owner, 2026-11-28: "resource group windows or stage details should only
-    /// show up with a mouse over highlight"): what the stock staging list says of one stage, the one under the
+    /// While the stages panel is expanded (under the pointer only until 2026-12-06; the owner, 2026-11-28: "resource
+    /// group windows or stage details should only show up with a mouse over highlight", and then the panel got its
+    /// collapse triangle): what the stock staging list says of one stage, the one under the
     /// pointer or else the next. Its delta-v, thrust to weight and Isp; the air or vacuum figures, switched with
     /// the stock list's own change (SequenceOp.SetEnvironment); the craft's total delta-v; and two chips.
     /// RES opens the stock Resource Groups window, which in flight only the stock staging list could open.
@@ -2256,7 +2337,22 @@ internal sealed partial class Hud
         // coming events
         _events.Clear();
         UniverseTime nowT = Universe.GetElapsedTime();
-        if (_v.Orbit.ApoapsisAltitude > 1.0 && !_v.NextApoapsisTime.IsEndOfTime()) _events.Add(new Event("AP", Dist(_v.Orbit.ApoapsisAltitude), Pro, _v.NextApoapsisTime));
+        // A craft whose path meets the ground (an aircraft, a rocket before it has an orbit) has an apoapsis too, and
+        // in level flight it is the craft's own height: its time jumped between "now" and a whole turn away with
+        // every small rise and fall, the line came and went, and the group's black with it (Rhen, 2026-12-04: "it keeps
+        // flickering for aircraft that are moving slow"). So on such a path the apoapsis is listed only while it is
+        // ahead (under half a turn off; past it the next one is under the ground) and well above the craft: on at
+        // 1.5 km above, off at 1 km, so it cannot flutter about one height. An orbit clear of the ground always lists it.
+        if (_v.Orbit.PeriapsisAltitude > 0.0) _apListed = true;
+        else
+        {
+            // (both from the body's middle. NavBallData.Altitude is the height over the ground under the craft: against
+            // it the apoapsis of a craft standing on a runway 3.6 km up was "3.6 km above", and the line still came and went.)
+            double above = _v.Orbit.Apoapsis - _v.Orbit.StateVectors.PositionCci.Length();
+            bool ahead = _v.NextApoapsisTime.Seconds() - nowT.Seconds() < 0.5 * _v.Orbit.Period;
+            if (!ahead || above < 1000.0) _apListed = false; else if (above > 1500.0) _apListed = true;
+        }
+        if (_apListed && _v.Orbit.ApoapsisAltitude > 1.0 && !_v.NextApoapsisTime.IsEndOfTime()) _events.Add(new Event("AP", Dist(_v.Orbit.ApoapsisAltitude), Pro, _v.NextApoapsisTime));
         bool impact = _v.FlightPlan.FirstPatch?.EndTransition == PatchTransition.Impact;
         if (_v.Orbit.PeriapsisAltitude > 1.0 && !impact && !_v.NextPeriapsisTime.IsEndOfTime()) _events.Add(new Event("PE", Dist(_v.Orbit.PeriapsisAltitude), Pro, _v.NextPeriapsisTime));
         if (_v.Target is { } target && _v.FlightPlan.TryFindNextClosestApproach(target, nowT) is { } ca) _events.Add(new Event("CA", Dist(ca.ClosestDistance), Tgt, ca.GameTime));
@@ -2322,31 +2418,33 @@ internal sealed partial class Hud
     private static readonly System.Reflection.FieldInfo? CrewScroll =
         typeof(CrewPortraitPanel).GetField("_scrollOffset", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
     private readonly List<(KittenRosterEntryData Kitten, IVASeat? Seat, KittenEva? Eva)> _crew = new();
+    /// <summary>The crew panel's two meters, in its own units from its bottom left corner: where each bar starts, how long it is, and how far up the g-load's and the radiation's lines are.</summary>
+    private const float MeterX = 102f, MeterLen = 203f, MeterGY = 76f, MeterRadY = 29f;
     private int _crewSel;
-    private (Vector2 Min, Vector2 Max)? _crewBox;
     private static readonly Rgb Black = new(0, 0, 0);
     private KittenRosterEntryData? _seatPick;
 
     /// <summary>
     /// The crew, in place of the stock Crew Portraits panel: each kitten's live face camera cut to a circle,
-    /// above the g-load and radiation they share (bottom left). The game goes on running the two face cameras
+    /// right of the g-load and radiation meters they share (bottom left; above them until 2026-12-06). The game goes on running the two face cameras
     /// whether or not its own panel is shown (CrewPortraitPanel.Update, from Program), so the HUD only draws
     /// their pictures. At rest a portrait has a thin ring and nothing else; the ring takes a colour, and a line
     /// of text appears under it, only for a kitten in trouble (or on a spacewalk, where the suit's time left
-    /// always shows). With the pointer there: the name, the radiation doses, and EVA and MOVE, which do what
-    /// the stock buttons do. The owner asked for the kitten camera to be kept (2026-11-27).
+    /// always shows). Expanded (the triangle after CREW on the bar; under the pointer until 2026-12-06): the name,
+    /// the radiation doses, the life support, and EVA and MOVE, which do what the stock buttons do. The owner asked for the kitten camera to be kept (2026-11-27).
     /// </summary>
     private void Crew()
     {
+        if (!Open("bl")) { _crew.Clear(); _seatPick = null; return; }
         _ts = _ts0 * Settings.PanelScale("bl");      // the crew belongs to the bottom-left group, and is its size
+        Measure("bl");                                // and shares its black, drawn before the g-load bar (CornersBody)
         try { CrewBody(); }
-        finally { _ts = _ts0; }
+        finally { PlateEnd(); _ts = _ts0; }
     }
 
     private void CrewBody()
     {
         _crew.Clear();
-        _crewBox = null;
         if (_v is KittenEva walker)
         {
             if (Universe.KittenRoster.Find(walker.Id) is { } w) _crew.Add((w, null, walker));
@@ -2356,22 +2454,24 @@ internal sealed partial class Hud
                 if (s.AssignedKittenHash != default && Universe.KittenRoster.Find(s.AssignedKittenHash) is { } k) _crew.Add((k, s, null));
         if (_crew.Count == 0) { _seatPick = null; return; }
 
-        bool cams = GameSettings.ShowCrewPortraitCameras(), named = Show("bl");
+        bool cams = GameSettings.ShowCrewPortraitCameras(), named = Settings.CrewOpen || ForceNames;
         int scroll = 0;
         try { if (CrewScroll?.GetValue(null) is int so) scroll = Math.Clamp(so, 0, Math.Max(0, _crew.Count - 2)); }
         catch { /* the game renamed it: the first two are shown */ }
         int shown = Math.Min(2, _crew.Count);
-        float g = 0f, d = 60f * _ts, r = d * 0.5f, gap = 14f * _ts, lh = 16f * _ts;
-        float x0 = _aBL.X + g + 3f * _ts, yc = _aBL.Y - 92f * _ts - r;
+        float d = 64f * _ts, r = d * 0.5f, gap = 14f * _ts, lh = 16f * _ts;
+        // right of the two meters (CornersBody) and centred on their height: Rhen, 2026-12-06, "moving the cat preview
+        // camera to the right of the status bar". Until then the portraits stood above the meters.
+        float x0 = _aBL.X + (MeterX + MeterLen + 33f) * _ts, yc = _aBL.Y - 50f * _ts;
+        // What the expanded panel adds is a block of its own above the meters and the portraits, from the panel's left
+        // edge, with a thin line under it. The block has one height whatever is in it (the name, five lines of dose,
+        // then EVA and MOVE, with why EVA is refused beside them), so the panel does not change size as its words do.
+        // It was right of the portraits and above them while it showed only under the pointer, which left the black
+        // an empty corner once it had to cover it.
+        float yHover = _aBL.Y - 247f * _ts, xd = _aBL.X, xCol = xd + 190f * _ts;
         UniverseTime now = Universe.GetElapsedTime();
         _crewSel = Math.Clamp(_crewSel, scroll, scroll + shown - 1);
-        {
-            // the black behind the portraits and their status lines (Settings.CrewBacking, its fade grip in Buttons)
-            float pad = 8f * _ts;
-            Vector2 bMin = new(x0 - pad, yc - r - pad), bMax = new(x0 + shown * d + (shown - 1) * gap + pad, yc + r + 13f * _ts + shown * 12f * _ts + pad);
-            _crewBox = (bMin, bMax);
-            _p.RectFilled(bMin, bMax, Black, Settings.CrewBacking, 6f * _ts);
-        }
+        // (the bottom-left group's black is under the portraits and their status lines: Plate, Settings.CrewBacking)
 
         for (int i = 0; i < shown; i++)
         {
@@ -2394,8 +2494,8 @@ internal sealed partial class Hud
             }
             else { status = ""; marked = false; }
             _p.Circle(c, r + 2.5f * _ts, ring, marked ? 1f : 0.55f, marked ? 1.6f : 0f);
-            // under the portraits, one line each, from the left edge: a long line under its own portrait would run off the screen
-            if (status.Length > 0) _p.Text(new Vector2(x0, yc + r + 13f * _ts + i * 12f * _ts), status.ToUpperInvariant(), ring, 1f, 9.5f * _ts);
+            // over the meters, one line each, from the panel's left edge: only a kitten in trouble (or on a spacewalk) has one
+            if (status.Length > 0) _p.Text(new Vector2(_aBL.X, _aBL.Y - (MeterGY + 28f) * _ts - i * 12f * _ts), status.ToUpperInvariant(), ring, 1f, 9.5f * _ts);
             if (named && shown > 1 && scroll + i == _crewSel)
             {
                 float b = r + 7f * _ts, q = 6f * _ts;
@@ -2410,7 +2510,7 @@ internal sealed partial class Hud
 
         // Life support, for the craft the kittens are in: how long the air, the water, the food and the
         // scrubber last. At rest it is silent unless one is running short, then it names that one and its
-        // time on a line under the portraits. Under the pointer all four show, beside the name.
+        // time on a line under the portraits. Expanded, all four show, beside the name.
         LifeSupportForecast supply = default;
         bool life = false;
         if (_v is not KittenEva && Universe.Rules.LifeSupport) { supply = _v.LifeSupportForecast; life = supply.Kittens > 0; }
@@ -2421,7 +2521,7 @@ internal sealed partial class Hud
             return double.IsPositiveInfinity(seconds) ? "" : seconds <= 0.0 ? "OUT" : Dur(seconds);
         }
         if (life && !named && supply.Level != LifeSupportLevel.Ok)
-            _p.Text(new Vector2(x0, yc + r + 13f * _ts + shown * 12f * _ts), (supply.LimitName + " " + Lasting(supply.LevelRemaining)).ToUpperInvariant(), LevelColour(supply.Level), 1f, 9.5f * _ts);
+            _p.Text(new Vector2(_aBL.X, _aBL.Y - (MeterGY + 28f) * _ts - shown * 12f * _ts), (supply.LimitName + " " + Lasting(supply.LevelRemaining)).ToUpperInvariant(), LevelColour(supply.Level), 1f, 9.5f * _ts);
 
         float xr = x0 + shown * (d + gap) + 4f * _ts;
         if (!named)
@@ -2431,39 +2531,39 @@ internal sealed partial class Hud
             return;
         }
 
-        // under the pointer: the kitten the pointer was last on
+        // expanded: the kitten the pointer was last on
         {
+            _p.Line(new Vector2(xd, _aBL.Y - 131f * _ts), new Vector2(x0 + shown * (d + gap) - gap + 4f * _ts, _aBL.Y - 131f * _ts), Ink, 0.24f);
             var (kitten, seat, _) = _crew[_crewSel];
-            // a line higher than the portraits' top, so the radiation detail leaves the EVA chips clear of the g-load bar
-            float y = yc - r - 9f * _ts;
-            _p.Text(new Vector2(xr, y), kitten.Name.ToUpperInvariant(), Ink, 1f, 11f * _ts);
+            float y = yHover;
+            _p.Text(new Vector2(xd, y), kitten.Name.ToUpperInvariant(), Ink, 1f, 11f * _ts);
             y += lh;
             if (Universe.Rules.Radiation)
             {
                 Sieverts acute = kitten.GetAcuteDose(now);
-                _p.Text(new Vector2(xr, y), "ACUTE " + DoseText(acute), DoseColour(acute), 1f, 10.5f * _ts);
+                _p.Text(new Vector2(xd, y), "ACUTE " + DoseText(acute), DoseColour(acute), 1f, 10.5f * _ts);
                 y += lh;
                 // the stock tooltip's detail (CrewPortraitPanel.DrawAcuteDose): what is coming in less what heals,
                 // and how long until the next threshold at that rate
                 double inMsvH = kitten.DoseRate / new SievertsPerSecond(1.0) * 3.6e6;
                 double netMsvH = (kitten.DoseRate - kitten.GetAcuteDoseHealingRate(now)) / new SievertsPerSecond(1.0) * 3.6e6;
-                _p.Text(new Vector2(xr, y), "NET " + (netMsvH >= 0 ? "+" : "") + DoseRateText(netMsvH), Dim, 1f, 9.5f * _ts);
+                _p.Text(new Vector2(xd, y), "NET " + (netMsvH >= 0 ? "+" : "") + DoseRateText(netMsvH), Dim, 1f, 9.5f * _ts);
                 y += lh;
-                _p.Text(new Vector2(xr, y), "TAKING IN " + DoseRateText(inMsvH), Dim, 1f, 9.5f * _ts);
+                _p.Text(new Vector2(xd, y), "TAKING IN " + DoseRateText(inMsvH), Dim, 1f, 9.5f * _ts);
                 y += lh;
                 Sieverts next = kitten.NextAcuteDoseThreshold;
                 double toNext = Radiation.ComputeTimeToAcuteDose(acute, kitten.DoseRate, kitten.AcuteDoseHalfLife, next);
                 if (double.IsFinite(toNext) && toNext > 0)
                 {
-                    _p.Text(new Vector2(xr, y), (next < Radiation.LETHAL_ACUTE_DOSE ? "SICK IN " : "LETHAL IN ") + Dur(toNext), next < Radiation.LETHAL_ACUTE_DOSE ? Charge : Warn, 1f, 10f * _ts);
+                    _p.Text(new Vector2(xd, y), (next < Radiation.LETHAL_ACUTE_DOSE ? "SICK IN " : "LETHAL IN ") + Dur(toNext), next < Radiation.LETHAL_ACUTE_DOSE ? Charge : Warn, 1f, 10f * _ts);
                     y += lh;
                 }
-                _p.Text(new Vector2(xr, y), "LIFETIME " + DoseText(kitten.LifetimeDose), DoseColour(kitten.LifetimeDose), 1f, 10.5f * _ts);
+                _p.Text(new Vector2(xd, y), "LIFETIME " + DoseText(kitten.LifetimeDose), DoseColour(kitten.LifetimeDose), 1f, 10.5f * _ts);
                 y += lh;
             }
             if (life && _seatPick is null)
             {
-                float lx = xr + 172f * _ts, ly = yc - r + 7f * _ts;
+                float lx = xCol, ly = yHover + lh;
                 _p.Text(new Vector2(lx, ly - lh), "LIFE SUPPORT", Dim, 1f, 9f * _ts);
                 foreach (var (what, left) in new[] { ("AIR", supply.AirRemaining), ("WATER", supply.WaterRemaining), ("FOOD", supply.FoodRemaining), ("CO2", supply.ScrubberRemaining) })
                 {
@@ -2484,22 +2584,23 @@ internal sealed partial class Hud
                 bool canMove = free.Count > 0 && !kitten.Condition.IsIncapacitated(now);
                 bool picking = canMove && ReferenceEquals(_seatPick, kitten);
                 y += 5f * _ts;
-                float bx = xr;
+                float bx = xd;
                 bx += Chip(new Vector2(bx, y), "EVA", ready, false, "crew:eva", () => EVADoor.PerformEvaForSeat(craft, seat)) + 6f * _ts;
                 bx += Chip(new Vector2(bx, y), "MOVE", canMove, picking, "crew:move", () => _seatPick = ReferenceEquals(_seatPick, kitten) ? null : kitten) + 14f * _ts;
                 // why the EVA chip is faint, in the stock tooltip's words (EvaSuit.GetRefusalTooltip)
                 if (!ready)
-                    _p.Text(new Vector2(xr, y + 18f * _ts), evaCheck == EvaCheck.NoSuitSupply ? "NO EVA: NO AIR OR CO2 CANISTERS FOR THE SUIT" : "NO EVA: TOO UNWELL", Charge, 1f, 9.5f * _ts);
+                    _p.Text(new Vector2(bx, y), evaCheck == EvaCheck.NoSuitSupply ? "NO EVA: NO AIR OR CO2 CANISTERS FOR THE SUIT" : "NO EVA: TOO UNWELL", Charge, 1f, 9.5f * _ts);
                 if (picking)
                 {
-                    float sy = yc - r + 7f * _ts;
-                    _p.Text(new Vector2(bx, sy), "MOVE TO", Dim, 1f, 9.5f * _ts);
-                    for (int j = 0; j < free.Count && j < 6; j++)
+                    // the free seats, in the second column, where the life support was
+                    float sy = yHover, sx = xCol;
+                    _p.Text(new Vector2(sx, sy), "MOVE TO", Dim, 1f, 9.5f * _ts);
+                    for (int j = 0; j < free.Count && j < 5; j++)
                     {
                         sy += lh;
                         IVASeat to = free[j];
-                        float wn = _p.Text(new Vector2(bx, sy), SeatName(craft.Parts, to).ToUpperInvariant(), Ink, 0.85f, 10.5f * _ts);
-                        _hits.Add(new Hit("crew:seat:" + j.ToString(CultureInfo.InvariantCulture), new Vector2(bx - 3f, sy - 8f * _ts), new Vector2(bx + wn + 3f, sy + 8f * _ts),
+                        float wn = _p.Text(new Vector2(sx, sy), SeatName(craft.Parts, to).ToUpperInvariant(), Ink, 0.85f, 10.5f * _ts);
+                        _hits.Add(new Hit("crew:seat:" + j.ToString(CultureInfo.InvariantCulture), new Vector2(sx - 3f, sy - 8f * _ts), new Vector2(sx + wn + 3f, sy + 8f * _ts),
                             () => { Vehicle.MoveCrew(craft.Parts, hash, to); _seatPick = null; }));
                     }
                 }
@@ -2682,6 +2783,11 @@ internal sealed partial class Hud
                 Choice("namesHover", "HOVER", "Names only under the pointer", !Settings.NamesShown, () => { Settings.NamesShown = false; Settings.Save(); }),
                 Choice("namesAlways", "ALWAYS", "Every name all the time", Settings.NamesShown, () => { Settings.NamesShown = true; Settings.Save(); }),
             }));
+            groups.Add(("BARS", PastelLavender, new List<MenuItem>
+            {
+                Choice("barsOutline", "OUTLINE", "A white line round every bar", Settings.BarOutline, () => { Settings.BarOutline = true; Settings.Save(); }),
+                Choice("barsPlain", "PLAIN", "Black bars with no line", !Settings.BarOutline, () => { Settings.BarOutline = false; Settings.Save(); }),
+            }));
             groups.Add(("HUD", PastelPeach, new List<MenuItem>
             {
                 Choice("hudOff", "OFF", "Back to the stock gauges. The button stays in the screen's corner", false, () => { SettingsOpen = false; Settings.Enabled = false; Settings.Save(); Log.Info("from its button: off"); }),
@@ -2717,7 +2823,7 @@ internal sealed partial class Hud
         float widest = 0f;
         for (int k = 0; k < rings.Count; k++) widest = MathF.Max(widest, rings[k].Length / (r0 + k * step));
         float pad = 16f * _ts / r0, edge = widest * 0.5f + pad;
-        _p.Band(_c, (r0 + rLast) * 0.5f, ac - edge, ac + edge, rLast - r0 + 26f * _ts, Pen.Shadow, 0.62f);
+        // no dark band behind the list since 2026-12-05 (Rhen: no black background anywhere on the navball); the two arcs stay
         _p.Arc(_c, r0 - 13f * _ts, ac - edge, ac + edge, Dim, 0.35f);
         _p.Arc(_c, rLast + 13f * _ts, ac - edge, ac + edge, Dim, 0.35f);
 
@@ -2808,10 +2914,14 @@ internal sealed partial class Hud
             if (hit.Drag is null) { if (clicked) hit.Act(); }
             else if (ImGui.IsItemActive())
             {
+                if (_dragId != hit.Id) _pullDist = 0f;
                 _dragId = hit.Id;
                 Vector2 d = V(ImGui.GetIO().MouseDelta);
-                if (d != Vector2.Zero) hit.Drag(d);
+                _pullDist += d.Length();
+                // (a place that is also clicked does not move for the first few pixels, so a click does not nudge it)
+                if (d != Vector2.Zero && (!hit.Both || _pullDist > 5f)) hit.Drag(d);
             }
+            else if (hit.Both && clicked && _pullDist <= 5f) hit.Act();
             if (ImGui.IsItemHovered() || pulling) ImGui.SetMouseCursor(hit.Drag is null ? ImGuiMouseCursor.Hand : ImGuiMouseCursor.ResizeAll);
         }
         ImGui.End();
@@ -2823,6 +2933,14 @@ internal sealed partial class Hud
     {
         foreach (Hit h in _hits)
             if (h.Id == id && h.Drag is not null) { h.Drag(pixels); return true; }
+        // the navball's bar is drawn only while the pointer is on the navball, and a test has no pointer
+        if (!Open("nav")) return false;
+        switch (id)
+        {
+            case "btn:move": NavMove(pixels); return true;
+            case "btn:scale": NavScale(pixels); return true;
+            case "btn:fade": NavFade(pixels); return true;
+        }
         return false;
     }
 

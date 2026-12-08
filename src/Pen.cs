@@ -42,8 +42,32 @@ internal sealed class Pen
 
     private static float2 F(Vector2 v) => new(v.X, v.Y);
 
+    /// <summary>
+    /// The smallest box round everything drawn since <see cref="ResetBounds"/>. A group's black backing is sized
+    /// from it, so the black covers every word of the group (Rhen, 2026-12-04: "a lot of them need black
+    /// backgrounds fully covering the text").
+    /// </summary>
+    public Vector2 BoundsMin = new(float.MaxValue), BoundsMax = new(float.MinValue);
+    public bool HasBounds => BoundsMax.X >= BoundsMin.X && BoundsMax.Y >= BoundsMin.Y;
+    public void ResetBounds() { BoundsMin = new(float.MaxValue); BoundsMax = new(float.MinValue); }
+    private void Grow(Vector2 p, float pad = 0f)
+    {
+        if (!Ok(p)) return;
+        BoundsMin = Vector2.Min(BoundsMin, p - new Vector2(pad));
+        BoundsMax = Vector2.Max(BoundsMax, p + new Vector2(pad));
+    }
+    private void GrowArc(Vector2 c, float radius, float a0, float a1, float pad)
+    {
+        for (int i = 0; i <= 12; i++)
+        {
+            float a = a0 + (a1 - a0) * i / 12f;
+            Grow(c + new Vector2(MathF.Cos(a), MathF.Sin(a)) * radius, pad);
+        }
+    }
+
     public void Begin(ImDrawListPtr dl)
     {
+        ResetBounds();
         Dl = dl;
         Font = ImGui.GetFont();
         FontBase = MathF.Max(1f, ImGui.GetFontSize());
@@ -53,6 +77,7 @@ internal sealed class Pen
     {
         if (alpha <= 0.01f || !Ok(a) || !Ok(b)) return;
         float w = width > 0f ? width : Hair;
+        Grow(a, w + 1f); Grow(b, w + 1f);
         if (Under) Dl.AddLine(F(a), F(b), Shadow.A(alpha * 0.55f), w + 2f);
         Dl.AddLine(F(a), F(b), col.A(alpha), w);
     }
@@ -72,6 +97,7 @@ internal sealed class Pen
     {
         if (alpha <= 0.01f || !Ok(c)) return;
         float w = width > 0f ? width : Hair;
+        Grow(c, radius + w + 1f);
         if (Under) Dl.AddCircle(F(c), radius, Shadow.A(alpha * 0.55f), segments, w + 2f);
         Dl.AddCircle(F(c), radius, col.A(alpha), segments, w);
     }
@@ -79,24 +105,28 @@ internal sealed class Pen
     public void Disc(Vector2 c, float radius, Rgb col, float alpha)
     {
         if (alpha <= 0.01f || !Ok(c)) return;
+        Grow(c, radius);
         Dl.AddCircleFilled(F(c), radius, col.A(alpha));
     }
 
     public void Rect(Vector2 min, Vector2 max, Rgb col, float alpha, float width = 0f)
     {
         if (alpha <= 0.01f) return;
+        Grow(min); Grow(max);
         Dl.AddRect(F(min), F(max), col.A(alpha), 0f, ImDrawFlags.None, width > 0f ? width : Hair);
     }
 
     public void RectFilled(Vector2 min, Vector2 max, Rgb col, float alpha, float rounding = 0f)
     {
         if (alpha <= 0.01f) return;
+        Grow(min); Grow(max);
         Dl.AddRectFilled(F(min), F(max), col.A(alpha), rounding);
     }
 
     public void Triangle(Vector2 a, Vector2 b, Vector2 c, Rgb col, float alpha, bool filled, float width = 0f)
     {
         if (alpha <= 0.01f) return;
+        Grow(a); Grow(b); Grow(c);
         if (filled) Dl.AddTriangleFilled(F(a), F(b), F(c), col.A(alpha));
         else Dl.AddTriangle(F(a), F(b), F(c), col.A(alpha), width > 0f ? width : Hair);
     }
@@ -107,6 +137,7 @@ internal sealed class Pen
         if (alpha <= 0.01f || radius <= 0.5f || MathF.Abs(a1 - a0) < 1e-4f) return;
         int segs = Math.Clamp((int)(MathF.Abs(a1 - a0) * radius / 6f), 4, 160);
         float w = width > 0f ? width : Hair;
+        GrowArc(c, radius, a0, a1, w + 1f);
         if (Under)
         {
             Dl.PathClear();
@@ -123,6 +154,7 @@ internal sealed class Pen
     {
         if (alpha <= 0.01f || radius <= thickness * 0.5f + 1f || MathF.Abs(a1 - a0) < 1e-4f) return;
         int segs = Math.Clamp((int)(MathF.Abs(a1 - a0) * (radius + thickness * 0.5f) / 5f), 8, 240);
+        GrowArc(c, radius, a0, a1, thickness * 0.5f);
         Dl.PathClear();
         Dl.PathArcTo(F(c), radius, MathF.Min(a0, a1), MathF.Max(a0, a1), segs);
         Dl.PathStroke(col.A(alpha), ImDrawFlags.None, thickness);
@@ -138,6 +170,7 @@ internal sealed class Pen
             if (!Ok(pts[i])) return;
             f[i] = F(pts[i]);
         }
+        foreach (Vector2 q in pts) Grow(q);
         Dl.AddConcavePolyFilled(f, col.A(alpha));
     }
 
@@ -161,6 +194,7 @@ internal sealed class Pen
         size *= TextScale;
         // whole pixels: text drawn between pixels is soft
         Vector2 p = new(MathF.Round(at.X - w * align), MathF.Round(at.Y - size * 0.5f));
+        Grow(p - Vector2.One); Grow(p + new Vector2(w, size) + Vector2.One);
         ImColor8 edge = Shadow.A(alpha * 0.85f);
         Dl.AddText(Font, size, F(p + new Vector2(1, 1)), edge, s);
         Dl.AddText(Font, size, F(p + new Vector2(-1, 1)), edge, s);
@@ -199,6 +233,7 @@ internal sealed class Pen
             float am = a + dir * cw * 0.5f / radius;
             Vector2 mid = centre + new Vector2(MathF.Cos(am), MathF.Sin(am)) * radius;
             Vector2 p = new(mid.X - cw * 0.5f, mid.Y - px * 0.5f);
+            Grow(mid, px * 0.75f);
             int first = Dl.VtxBuffer.Count;
             Dl.AddText(Font, px, F(p + new Vector2(1, 1)), edge, one);
             Dl.AddText(Font, px, F(p + new Vector2(-1, 1)), edge, one);
@@ -226,6 +261,7 @@ internal sealed class Pen
     public void Image(ImTextureRef tex, Vector2 min, Vector2 max, Rgb col, float alpha)
     {
         if (alpha <= 0.01f) return;
+        Grow(min); Grow(max);
         Dl.AddImage(tex, F(min), F(max), null, null, col.A(alpha));
     }
 
@@ -233,6 +269,7 @@ internal sealed class Pen
     public void ImageRound(ImTextureRef tex, Vector2 centre, float radius)
     {
         float2 min = F(centre - new Vector2(radius, radius)), max = F(centre + new Vector2(radius, radius)), uv0 = new(0f, 0f), uv1 = new(1f, 1f);
+        Grow(centre, radius);
         Dl.AddImageRounded(tex, in min, in max, in uv0, in uv1, new ImColor8(255, 255, 255, 255), radius, ImDrawFlags.RoundCornersAll);
     }
 

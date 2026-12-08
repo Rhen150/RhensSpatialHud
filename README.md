@@ -40,34 +40,57 @@ work in the game.
   underlined, one that cannot be used now is faint, and the one under the pointer shows its plain name.
   Each group has a colour, and its options a light tint of it: the frames take their markers' colours,
   and the groups with no marker (STAR, ROLL, PROFILE, THRUST, LAYOUT, SPHERE) a pastel each.
+- **The heading hold's diamond.** With the ProcAeroParts mod, while its HEADING mode flies the craft: a pink
+  diamond on the navball at the heading and climb the hold is asked for, drawn at full strength on either side of
+  the ball and over the craft, with its numbers beside it. The hold's keys move the diamond, and the
+  craft's flight path mark follows it there. Under the pointer it gives the two numbers.
 - **The corners.** Game time and time warp (a click on the time switches to mission time, T+, the stock
   UT/MET button); the coming events (apoapsis, periapsis, closest approach, and ESCAPE or ENCOUNTER with
-  the body the path goes to next) with a triangle that warps to each; the g-load and radiation; the stages as a strip of the game's own
-  symbols, where a click fires the next one. Under the pointer, for the stage the pointer is on (or the
+  the body the path goes to next) with a triangle that warps to each (on a path that meets the ground, an aircraft's or a rocket's before orbit, the apoapsis is listed only while it is ahead and more than about a kilometre above the craft, so it does not flicker in level flight; the rows do not move when the pointer comes onto the group); the g-load and radiation; the stages as a strip of the game's own
+  symbols, where a click fires the next one. Expanded (the triangle on its bar; under the pointer until
+  2026-12-06), for the stage the pointer is on (or the
   next): its delta-v, thrust to weight and Isp, the ATM or VAC switch for its figures, and the craft's
   total delta-v; RES opens the stock Resource Groups window, and EDIT opens the stock staging list for
   dragging stages into a new order (a second click closes it).
-- **The g-load bar** (bottom left) shows the g-force now, with marks at 1 g, at the throttle limiter
-  (nine tenths of the structural limit), at the structural limit itself, and a caret at the peak the
-  structure has just carried. The game has no separate limit for the crew. Under it, radiation in
-  mSv/h, coloured by how bad it is, and under the pointer the dose averaged over one orbit.
-- **The glance strip** (top centre, key `top`, moved and scaled like the groups). Gear at the left
+- **The crew panel's two meters** (bottom left), one above the other and drawn the same way: a headline
+  number with its unit, then a bar with its limits marked and numbered under it. *g-load*: the g-force now,
+  with marks at 1 g, at the throttle limiter (nine tenths of the structural limit) and at the structural
+  limit itself, and a caret at the peak the structure has just carried. The game has no separate limit for
+  the crew. *Radiation*: the dose rate in mSv/h on a scale of tens from 0.01 to 100, with marks at 0.1
+  (raised), 1 (high) and 10 (severe), and a caret at the dose averaged over one orbit. The number and the
+  bar take the colour of the level reached. The face cameras stand right of the meters (above them until
+  2026-12-06, which made the panel twice as tall). That is the panel collapsed. The triangle after CREW on
+  its bar expands it (the owner, 2026-12-06: "the crew UI needs a dropdown"; until then all of this showed
+  under the pointer, which made the panel change size with the pointer). Expanded, the marks are named, the
+  two carets' values are written (PEAK, ORBIT AVG), and a block stands above the meters with a thin line
+  under it: on the left the name of the kitten the pointer was last on, its doses (ACUTE, NET, TAKING IN,
+  the time to the next threshold, LIFETIME) and EVA and MOVE; on the right LIFE SUPPORT, or the free seats
+  after a click on MOVE. The block has one height whatever is in it. `crew_details` in the settings file
+  holds the choice.
+- **The glance strip**, AIR DATA on its bar (owner, 2026-12-08; TOP STRIP until then) (top centre, key `top`, moved and scaled like the groups). It is the only place the
+  speed and the height are written (the owner, 2026-12-05: "clear the speedometer and altimeter on the navball
+  and lets just leave it to the top bar to display that"), so both are large, with their units small beside
+  them. Gear at the left
   (ProcAeroParts' gear, found by name, so neither mod needs the other; a click raises or lowers it; not
-  drawn without gear), then the speed, then a sideways height tape: the ground at its left end, ten times
+  drawn without gear), then the speed, with the Mach number and the dynamic pressure (Q) under it while in
+  air. **The speed is the stall readout**: with ProcAeroParts and wings aboard it turns amber with a small
+  BUFFET over it when the wing is within 0.8 of its stall angle, and red with STALL at the stall. Then a
+  sideways height tape: the ground at its left end, ten times
   higher every tick up to 1000 km, a caret at the height above the ground, the air on the tape as specks
   as thick as the air at each height with a cyan line to the top of the atmosphere, and an orange stretch
   to where the craft will be in ten seconds (red, with the seconds to the ground, when it reaches it).
   Then one height: above the ground in green below 5 km, else the altitude, with the climb or sink rate
-  under it. The bulb at the right switches the lights.
-- **The game's top-of-screen messages** in the HUD's look while it is on: the Crew Clock, moved to the
-  left edge, small and dim until a kitten is close to harm (every crewed craft's next life support or
+  under it, and the seconds to the ground once they are under a minute (amber, then red). The bulb at the
+  right switches the lights.
+- **The game's top-of-screen messages** in the HUD's look while it is on: the Crew Clock, moved under
+  the top-left group (it follows that group and is its size), small and dim until a kitten is close to harm (every crewed craft's next life support or
   radiation event, the most urgent at rest, all of them under the pointer;
   a click opens the stock Life Support window or switches to that craft) and the alerts under it
   (paused, warp, life support, load, the ten-second messages). Each alert still decides for itself when
   it shows; only the drawing is replaced (`src/Alerts.cs`, two Harmony patches).
 - **Reset UI** (a thick orange-red circular arrow in the screen's very bottom right corner, there whenever the HUD
-  is on). One click puts every panel and group back in its own place and size and the navball back on
-  the craft. The bottom-right group sits a little left of the corner to leave it room.
+  is on). Two clicks within three seconds put every panel and group back in its own place and size and the
+  navball back on the craft. The first click only arms it, so a stray click cannot wipe a layout. The bottom-right group sits a little left of the corner to leave it room.
 
 - **The crew** (bottom left, above the g-load bar). Each kitten's live face camera, cut to a circle. The
   game has two face cameras, so two kittens show at a time. A portrait's ring takes a colour, and a line
@@ -83,48 +106,102 @@ Names and buttons stay hidden until the pointer is over their area.
 ## Using it
 
 There are no keys (the owner's choice, 2026-11-27: the game uses them already, Control and backslash
-opens its console). Three buttons sit in a row at the bottom right of the navball. Their shapes, sizes
-and places are the owner's own drawing, sized against the navball.
+opens its console).
+
+**The top bar.** Every panel has the same bar along its top (2026-12-06; `src/Chrome.cs` draws it,
+`src/HudChrome.cs` makes it work). Left to right: the panel's icon, a short title, on the Stages panel a
+triangle, and at the right four controls.
+
+| On the bar | Does |
+| --- | --- |
+| The bar itself | Press and pull to move the panel. |
+| Triangle after the title (Stages, Crew) | Up collapses the panel, down expands it. Stages: the strip of symbols, or also the numbers, SEQUENCE and STAGE and the stage's figures. Crew: the meters and the portraits, or also the kitten's doses, life support, EVA and MOVE. |
+| Opacity, a part-filled circle | Press and pull right or up for a darker black behind the panel, left or down for clearer. |
+| Scale, the blue corner | Press and pull right or down for bigger, left or up for smaller. |
+| Minimize, a low line | The panel becomes its icon, where the bar began. A click on the icon opens it again. |
+| Close, a cross | The panel goes away. The panel bar brings it back. |
+
+The bar's outline is the navball bar's, the owner's Blender drawing (2026-12-06: "make the navball bar designed
+in blender the standard for all bars"): thin in the middle, a thicker wing at each end with a soft shoulder
+between, the icon and title on the left wing and the controls on the right one. A panel too narrow for two
+shoulders gets a plain box. Every bar, the navball's too, is black and as dark as its panel's opacity control
+sets it (`Chrome.BarBlack`: nothing at 0, 0.77 at the default 0.55). The white line round it is a choice: BARS
+in the settings list, OUTLINE or PLAIN, kept as `bar_outline` in the settings file. DebrisSweep's and
+ProcAeroParts' bars follow the same choice (`PanelMenu.BarOutline`, read by name).
+
+The bars took the place of the yellow move cross, the blue scale corner and the fade grip each group had
+at its bottom right. The name of the control under the pointer is written beside the pointer.
+
+**The navball's bar** shows only while the pointer is on the navball. It lies on top of the six frame
+names at the top of the rim, bent with them, and straight when the navball is too small for bent names.
+It has the same four controls. Pulling it while the navball is round the craft takes the navball off the
+craft, which is the change to the panels style.
+
+**The panel bar** is a row of icons at the top right of the view, one for each panel of every mod, with
+the menu's own mark at its right end (the owner, 2026-12-06: "the bar that shows all tabs for all UI to
+collapse and expand them"). A line under an icon means the panel is open, a dot means minimized, a dim
+icon with neither means closed. A click closes an open panel and opens any other. An icon in amber or red
+belongs to a panel that is not open and has a caution or a warning (the crew clock for Time; g-load,
+radiation, life support and a kitten in trouble for Crew). The name of the icon under the pointer is
+written beside the pointer.
+
+The row is always there. Until 2026-12-06 it opened only while the pointer was on the mark; that made it
+change size under the pointer, and at the far corner of a wide screen it was not found. A click on the
+mark folds the row away to the mark alone and a second click brings it back (`panel_bar = shown` or
+`folded`); folded, the mark takes the color of the worst alert. The bar is moved by pulling it, anywhere
+on it: a press let go without moving is the click, a press and pull moves it (`place_menu`, its top right
+corner). RESET in the settings list puts it back in the corner, unfolded.
+
+Other mods add their panels to it (`PanelMenu.Register`, found by reflection). ProcAeroParts adds one
+icon for each tab of its flight panel that the craft has something for: FLY, AUTOPILOT, SURFACES, WHEELS,
+JETS. A tab's icon shows that tab, in the main flight panel or in its own panel if it has been separated;
+a second click takes it off the screen (the main panel closes, or the separated tab goes back into the
+strip). DebrisSweep adds its panel. The order is the canvas's: the flight tabs, then this mod's panels,
+then the rest.
+
+Three buttons sit in a row at the bottom right of the navball.
 
 | Button | Does |
 | --- | --- |
-| Scale, blue | Press and pull away from the navball to make it bigger, towards it for smaller. |
-| Move, yellow | Press and pull to move the navball. Pulled while the navball is round the craft, it takes the navball off the craft, which is the change to the panels style. |
-| Settings, magenta | Click for a list along the rim: STYLE (CRAFT, PANELS, RESET), SPHERE (STEADY, VEHICLE), NAMES (HOVER, ALWAYS) and HUD OFF. |
-
-| Airplane, teal | Click for airplane mode. Lit while it is on. |
 | Rocket, orange | Click for rocket mode, the usual one. Lit while it is on. |
+| Airplane, teal | Click for airplane mode. Lit while it is on. |
+| Settings, magenta | Click for a list along the rim: STYLE (CRAFT, PANELS, RESET), SPHERE (STEADY, VEHICLE), NAMES (HOVER, ALWAYS), BARS (OUTLINE, PLAIN) and HUD OFF. |
 
-The two mode pictures are the mod's own, kept simple; the other three are the owner's drawings.
+The rocket and the airplane are the shared icon set's (`src/Icons.cs`, made by `tools/make_icons.py` from
+`tools/icons.json`); the settings picture is the owner's drawing.
 
 **Two modes.** *Rocket*: the sphere carries the orbit's markers, as described above. *Airplane*: the
 sphere becomes a flying instrument. The navball goes to the surface frame; every marker but the flight
 path (where the craft is really going) and the target is hidden, and the flight path carries the angle
 between it and the nose (AOA). A pitch ladder runs beside the nose, a rung every ten degrees; the compass
 round the horizon is numbered in tens of degrees; the nose's readout gains the bank angle and which wing
-is low. Just inside the rim, on the left: speed over the ground, Mach and dynamic pressure; on the right:
-height above the ground, climb or sink rate, and a warning (SINK RATE when coming down fast close to the
-ground, otherwise the time to the ground once under a minute). Off the craft the ball also has the
-classic bank scale at its top. The flight panel's AIR section steps aside in this mode, since the sphere
-carries it; LANDING, with the braking burn countdown a rocket needs, shows in both modes.
+is low. The speed, Mach number, dynamic pressure, height, climb rate and ground warning that stood just
+inside the rim until 2026-12-05 are on the glance strip now, and the navball carries no speed or height in
+either mode (the one exception: the speed against the target under the velocity mark in the docking frame,
+which the strip does not show). Off the craft the ball also has the
+classic bank scale at its top. The flight panel's AIR section steps aside in this mode; LANDING, with the braking burn countdown a rocket needs, shows in both modes.
 
 With the HUD off, the settings button alone stays in the screen's bottom right corner, and a click on it
 switches the HUD back on.
 
 **Two styles.** The style says where the navball is. *On the craft*: the sphere is round the craft.
-*Panels*: the navball is a panel of its own, moved and scaled with its buttons. Off the craft the ball is
-read like a classic navball: looking along the nose, with the craft's top up. Left of its three buttons
-there is then a small part-filled circle that sets how dark the disc behind the navball is, from clear to
-solid; press and pull it right or up for darker. The disc is coloured like a classic navball. The
-ground is green, and it is the body as the craft sees it: half the ball on the ground, and a smaller
-patch round straight down the higher the craft is. The sky is cyan at the ground and fades to black by
-the top of the atmosphere.
+*Panels*: the navball is a panel of its own, moved and scaled from its bar. Off the craft the ball is
+read like a classic navball: looking along the nose, with the craft's top up. In both styles two thin
+belts lie along the ball's horizon, each four degrees wide: blue just above it for the sky, green just
+below it for the ground (the owner, 2026-12-06: "a relatively thin belt to indicate the sky instead of
+covering the entire sphere, same with the ground"). The navball's opacity control sets how solid they
+are. Until then a detached navball had a whole disc behind it, cyan sky and a green patch the size of the
+body; that drawing is still in `Hud.cs` (`Backing`) and is not called. The lattice of dots and crosses
+over the sphere is gone too, and the circle round the navball is thinner. Nothing on the navball has a
+black background (the owner, 2026-12-05): no dark disc in space, no boxes behind the airplane readouts,
+no band behind the attitude list.
 
-**The four groups** start in the screen's corners. In both styles each has its own scale and move
-buttons at its bottom right, the same two pictures. A group's scale button changes the size its text and
-symbols are drawn at. RESET in the settings list puts every place and size back.
+**The four groups** start in the screen's corners: Time at the top left on one row (the game time, a clock
+with the warp multiplier, then the crew clock's line), Events at the top right, Crew at the bottom left,
+Stages at the bottom right. Each is moved, scaled, faded, minimized and closed from its bar. RESET in the
+settings list puts every place and size back and opens every panel.
 
-**The orbit panel** starts at the left edge, half way up, and has the same scale and move buttons.
+**The orbit panel** starts at the left edge, half way up, and has the same bar.
 It is two small dials. *Inclination*: the body seen from over its equator, so the equator is a level
 line and the orbit is a line tilted by the inclination (leaning the other way past 90 degrees, a
 retrograde orbit). The craft is a dot that runs up and down the tilted line. *Orbit*: the orbit seen from
@@ -144,7 +221,7 @@ the target's colour, a second line on the inclination dial shows its tilt, and a
 far apart the two orbit planes are. With a burn planned, a diamond marks where it starts and the orbit it
 leads to is dashed in the burn's colour.
 
-**The flight panel** sits near the right edge and has the same scale and move buttons. It is three
+**The flight panel** (FLIGHT INFO on its bar) sits near the right edge and has the same bar. It is three
 sections, each shown only while it has something to say. *AIR*, moving through an atmosphere: how far the
 nose is off the direction of travel, the dynamic pressure on a bar that ends at the pressure the game
 breaks a craft at, and the Mach number. This build of the game has no heating, so none is shown.
@@ -170,8 +247,13 @@ and shrinks on screen with the camera's distance, up to what fits the screen.
 Settings are in `%USERPROFILE%\Documents\My Games\Kitten Space Agency\SpatialHud\settings.txt` and are
 read again whenever the file changes. `names_shown = true` shows every name all the time, `scale`
 changes the size of text and symbols, `craft_scale` (0.5 to 2) is the size of the sphere round the craft,
-`nav_backing` (0 to 1) is how dark the disc behind the detached navball is, and `size_tl`, `size_tr`, `size_bl` and `size_br` (0.6 to 2.2) are the four
-groups' own sizes. The log is
+`nav_backing` (0 to 1) is how solid the green and cyan disc behind the detached navball is. Every group but the navball has black behind all of
+its text, as dark as the opacity control on its bar sets it: `top_backing`,
+`crew_backing` (the whole bottom-left group) and `backing_tl`, `backing_tr`, `backing_br`, `backing_orb`,
+`backing_fly`. The black holds still while the pointer is on a group, so the names that show under the pointer
+do not resize it. And `size_tl`, `size_tr`, `size_bl` and `size_br` (0.6 to 2.2) are the four
+groups' own sizes. `panel_<key> = open`, `minimized` or `closed` is each panel's state (keys `nav`, `top`,
+`tl`, `tr`, `bl`, `br`, `orb`, `fly`), and `stages_details` and `crew_details` are whether the Stages and the Crew panel are expanded. `panel_bar` and `place_menu` are the panel bar's (above). The log is
 `%USERPROFILE%\Documents\My Games\Kitten Space Agency\logs\SpatialHud.log`.
 
 ## What it leaves alone
@@ -199,7 +281,7 @@ mod is on would record those gauges as switched off.
     cd %USERPROFILE%\Documents\1d_personal_projects\KSA_Modding\SpatialHud
     bash tools/deploy.sh            # build and copy into the game's mods folder
     bash tools/deploy.sh --enable   # and switch it on in the game's manifest
-    bash tools/test_ksa.sh          # the unattended in-game check: one launch, twelve pictures
+    bash tools/test_ksa.sh          # the unattended in-game check: one launch, 25 pictures
     bash tools/film_ksa.sh          # a 90-second video of a scripted tour, into film/
 
 The check (`src/Scenario.cs`) spawns `CatapultTestRocket` from the vehicle library, puts it in a low
@@ -220,6 +302,9 @@ SpatialHud stays off for a launch in which another mod's test is starting (it lo
 | `src/Hud.cs` | The display: layout, the sphere's projection, every readout and control, the orbit panel. |
 | `src/HudFlight.cs` | The flight panel: the air, landing and docking sections. |
 | `src/Pen.cs` | Drawing: thin lines with a dark edge, arcs, text, text bent along a circle. |
+| `src/Chrome.cs` | The top bar, its controls and the minimized icon, drawn with `Pen` only. DebrisSweep and ProcAeroParts carry copies. |
+| `src/Icons.cs` | The panel icons as points, written by `tools/make_icons.py` from `tools/icons.json`. Not edited by hand. |
+| `src/HudChrome.cs` | The bars on this mod's panels, the panel menu and its registry for other mods (`PanelMenu`), the navball's bar, the sky and ground belts. |
 | `src/SpatialHudMod.cs` | The mod's entry: drawing each frame, hiding the stock gauges, staying out of other tests. |
 | `src/Log.cs` | The log and the settings file. |
 | `src/Scenario.cs` | The unattended in-game check. |
