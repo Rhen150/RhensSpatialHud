@@ -1,4 +1,6 @@
-# Rhen's Spatial Hud
+# Rhenium Aerospace Spatial UI
+
+Rhenium Aerospace is the label Rhen (GitHub [Rhen150](https://github.com/Rhen150)) publishes his Kitten Space Agency mods under.
 
 By Rhen (GitHub [Rhen150](https://github.com/Rhen150)). The mod's id in KSA and StarMap is `SpatialHud`.
 
