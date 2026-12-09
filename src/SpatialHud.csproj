@@ -13,7 +13,7 @@
     <PathMap>$(MSBuildProjectDirectory)=/src</PathMap>
     <DebugType>embedded</DebugType>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <Version>0.1.0</Version>
+    <Version>0.1.1</Version>
     <KsaDir Condition="'$(KsaDir)' == ''">C:\Program Files\Kitten Space Agency\</KsaDir>
     <StarMapDir Condition="'$(StarMapDir)' == ''">$(USERPROFILE)\Tools\StarMap\</StarMapDir>
   </PropertyGroup>

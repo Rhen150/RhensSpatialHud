@@ -22,6 +22,10 @@ ICONS = {k: v[1] for k, v in J["icons"].items()}
 ICONS["rocket"] = '<path d="M12 2.7c2.2 1.7 3.1 3.6 3.1 6v9.4H8.9V8.7c0-2.4.9-4.3 3.1-6z"/><path d="M8.9 13.7l-3.4 3v2.9l3.4-1.6M15.1 13.7l3.4 3v2.9l-3.4-1.6"/><path d="M10.9 18.1l-.9 3.3h4l-.9-3.3"/>'
 ICONS["events"] = '<path d="M9.5 6.5h11M9.5 12h11M9.5 17.5h11"/><path d="M3.5 4l3.5 2.5-3.5 2.5z" fill="currentColor"/><path d="M4 12h2M4 17.5h2"/>'
 ICONS["menu"] = '<path d="M4 8.5h11v9H4z"/><path d="M8 8.5v-3h11v9h-4"/>'
+#   catapult: LaunchCatapult's panel (Rhen, 2026-12-09: "make the launch catapult UI consistant with the rest of the other
+#             spatial UIs? it also needs an icon"). The track running flat and then pulling up, a dart leaving its end,
+#             and two amber speed lines. Claude's, unreviewed.
+ICONS["catapult"] = '<path d="M2 20h7.5c4.5 0 8-3.2 11-9"/><path d="M14.5 10.5L21 3.5l-1.6 7.6z" fill="currentColor" stroke="none"/><path d="M3 16h4.5M5 12.5h3.5" stroke="#FFC857"/>'
 
 NUM = re.compile(r"[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?")
 

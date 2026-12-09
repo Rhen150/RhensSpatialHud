@@ -19,7 +19,9 @@ namespace SpatialHud;
 /// </summary>
 internal static partial class Chrome
 {
-    public static readonly Rgb Ink = new(0xe6, 0xeb, 0xf2), Dim = new(0x8e, 0x9b, 0xb0), Blue = new(0x5a, 0xa9, 0xff),
+    // The flight panel's text colours (ProcAeroParts FlightHud), for every panel: owner, 2026-12-09, "all the spatial UI is
+    // a bit dark, we should try to get them all to more closely match the flight panel". Were e6ebf2 and 8e9bb0; Dim raised again to c8cdd6 the same day ("brighten up all the text").
+    public static readonly Rgb Ink = new(0xff, 0xff, 0xff), Dim = new(0xc8, 0xcd, 0xd6), Blue = new(0x5a, 0xa9, 0xff),
         Black = new(0, 0, 0), Warn = new(0xff, 0x5d, 0x4d), Caution = new(0xff, 0xc8, 0x57);
 
     /// <summary>The bar's height in the panel's own units (multiply by the panel's text scale).</summary>

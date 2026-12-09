@@ -125,5 +125,12 @@ internal static partial class Chrome
             new(new[] { 4f, 8.50f, 15f, 8.50f, 15f, 17.50f, 4f, 17.50f, 4f, 8.50f }, false, -1, 1.5f),
             new(new[] { 8f, 8.50f, 8f, 5.50f, 19f, 5.50f, 19f, 14.50f, 15f, 14.50f }, false, -1, 1.5f),
         },
+        ["catapult"] = new Shape[]
+        {
+            new(new[] { 2f, 20f, 9.50f, 20f, 11.14f, 19.85f, 12.70f, 19.41f, 14.17f, 18.68f, 15.56f, 17.68f, 16.89f, 16.40f, 18.15f, 14.85f, 19.35f, 13.05f, 20.50f, 11f }, false, -1, 1.5f),
+            new(new[] { 14.50f, 10.50f, 21f, 3.50f, 19.40f, 11.10f }, true, -1, 0f),
+            new(new[] { 3f, 16f, 7.50f, 16f }, false, 0xffc857, 1.5f),
+            new(new[] { 5f, 12.50f, 8.50f, 12.50f }, false, 0xffc857, 1.5f),
+        },
     };
 }

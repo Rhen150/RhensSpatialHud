@@ -187,8 +187,14 @@ internal sealed class Pen
     /// One line of text. <paramref name="align"/> is 0 for left, 0.5 for centred, 1 for right; the text is
     /// centred vertically on <paramref name="at"/>. Returns the width drawn.
     /// </summary>
+    /// <summary>How much brighter every text is drawn than its caller asks (see Text).</summary>
+    public const float TextLift = 1.3f;
+
     public float Text(Vector2 at, string s, Rgb col, float alpha, float size, float align = 0f)
     {
+        // Every text a third brighter than asked, capped at full: owner, 2026-12-09, "can you brighten up all the text in
+        // all of the UIs?". Multiplied, not lifted, so a text faded to nothing stays nothing.
+        alpha = MathF.Min(1f, alpha * TextLift);
         if (s.Length == 0 || alpha <= 0.01f || !Ok(at)) return 0f;
         float w = TextWidth(s, size);
         size *= TextScale;

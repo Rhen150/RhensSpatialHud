@@ -30,7 +30,7 @@ internal static class Alerts
     public static bool Active;
 
     private static readonly Pen P = new() { Under = true };
-    private static readonly Rgb Amber = new(0xff, 0xc8, 0x57), Ink = new(0xe6, 0xeb, 0xf2), Dim = new(0x8e, 0x9b, 0xb0);
+    private static readonly Rgb Amber = new(0xff, 0xc8, 0x57), Ink = new(0xff, 0xff, 0xff), Dim = new(0xc8, 0xcd, 0xd6);
 
     public static void Patch(Harmony h)
     {

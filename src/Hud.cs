@@ -40,7 +40,7 @@ namespace SpatialHud;
 internal sealed partial class Hud
 {
     // ---------- colours ----------
-    private static readonly Rgb Ink = new(0xe6, 0xeb, 0xf2), Dim = new(0x8e, 0x9b, 0xb0);
+    private static readonly Rgb Ink = new(0xff, 0xff, 0xff), Dim = new(0xc8, 0xcd, 0xd6);
     private static readonly Rgb Sky = new(0x5a, 0xa9, 0xff), Ground = new(0xc0, 0x8a, 0x4a);
     private static readonly Rgb Warn = new(0xff, 0x5d, 0x4d), Nose = new(0xff, 0x8a, 0x3c), Charge = new(0xff, 0xc8, 0x57), HoldPink = new(0xff, 0x7b, 0xea);
     // the nose's reticle: lime green when its inside face is seen, amber when its outside face is seen (the
